@@ -523,7 +523,7 @@ const skipJS = jumpHeadJS + `  const step = %d;
   let i = (pending ? window.__amtuiJumpTarget : q.position | 0) + step;
   if (mk.repeatMode === 2) i = (i + n) %% n;
   if (i < 0 || i >= n) { if (!pending) original(); return true; }
-  window.__amtuiJumpSettle = Date.now() + 250;
+  window.__amtuiJumpSettle = Date.now() + 300;
 ` + jumpToJS
 
 const playItemJS = `(() => {

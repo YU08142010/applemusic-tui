@@ -402,6 +402,7 @@ func (m model) skip(step int, call func() error) (model, tea.Cmd) {
 		m.st.Pos, m.st.Dur = 0, q[i].Duration
 		m.seeking = false
 		m.skipping, m.skipAt = true, m.t
+		m.selIdx = i
 	}
 	return m, doCmd(call)
 }
@@ -670,6 +671,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					newSt.Pos = m.st.Pos
 				}
 			}
+			// The list scrolls with the selection, so it goes along to each new
+			// track. Between changes it is the user's to move.
+			if newSt.QueuePos != m.st.QueuePos || newSt.Now.ID != m.st.Now.ID {
+				m.selIdx = max(0, newSt.QueuePos)
+			}
 			m.st = newSt
 			webVolume := newSt.Volume
 			m.applyVolume()
@@ -865,7 +871,13 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.audioInitializing() {
-		switch msg.String() {
+		key := msg.String()
+		// Every new track reports initializing while it loads. Only a new queue
+		// still being set up has nothing to skip through yet.
+		if (key == "n" || key == "p") && !m.initPending {
+			key = ""
+		}
+		switch key {
 		case " ", "n", "p", "enter":
 			m.note, m.noteAt = audioInitializingText, m.t
 			return m, nil

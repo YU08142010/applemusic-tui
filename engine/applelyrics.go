@@ -26,10 +26,9 @@ const lyricsJS = `(async (id) => {
   }
 })(%s)`
 
-// LyricsTTML fetches Apple Music's own lyrics through the signed-in player.
+// LyricsTTML fetches Apple Music's own lyrics through the signed-in player. It
+// takes no lock: skipping must not wait for Apple to answer.
 func (e *Engine) LyricsTTML(id string) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	tctx, cancel := context.WithTimeout(e.ctx, 6*time.Second)
 	defer cancel()
 	var ttml string

@@ -434,14 +434,9 @@ func (e *Engine) do(js string) error {
 	return chromedp.Run(tctx, chromedp.Evaluate(js, &ok, awaitPromise))
 }
 
-// evalJSON runs JS returning a JSON string and unmarshals it into out.
+// evalJSON runs JS returning a JSON string and unmarshals it into out. It takes
+// no lock of its own, so that a slow answer from Apple holds up nothing else.
 func (e *Engine) evalJSON(js string, out any) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.evalJSONLocked(js, out)
-}
-
-func (e *Engine) evalJSONLocked(js string, out any) error {
 	tctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
 	defer cancel()
 	var raw string
@@ -497,7 +492,7 @@ func (e *Engine) State() (State, error) {
 		QueuePos     int       `json:"queuePos"`
 		Queue        []jsTrack `json:"queue"`
 	}
-	if err := e.evalJSONLocked(stateJS, &raw); err != nil {
+	if err := e.evalJSON(stateJS, &raw); err != nil {
 		return State{}, err
 	}
 	e.updateWindowLifecycleLocked(raw.EngineReady, raw.HiddenStall)

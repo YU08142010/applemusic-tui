@@ -39,7 +39,8 @@ func TestPlaybackKeysBlockedWhileAudioInitializes(t *testing.T) {
 	for name, key := range keys {
 		t.Run(name, func(t *testing.T) {
 			m := model{
-				phase: phaseReady,
+				phase:       phaseReady,
+				initPending: true, // a new queue is being set up
 				st: engine.State{
 					Initializing: true,
 					Queue:        []engine.Track{{ID: "track-1", Title: "Track"}},

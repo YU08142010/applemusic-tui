@@ -110,3 +110,14 @@ func TestSkipsAtTheEndsAndWithRepeat(t *testing.T) {
 		})
 	}
 }
+
+func TestSkipsPressedSlowlyStillLoadOnlyTheLastTrack(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, skipMock, nil)
+	press(t, ctx, 1)
+	time.Sleep(200 * time.Millisecond)
+	press(t, ctx, 1)
+	if changes, _ := skipped(t, ctx); fmt.Sprint(changes) != "[2]" {
+		t.Fatalf("changes %v", changes)
+	}
+}

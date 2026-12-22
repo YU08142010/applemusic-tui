@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/YU08142010/applemusic-tui/engine"
 )
 
@@ -35,5 +37,21 @@ func TestSkippingPastTheEndLeavesTheScreenToThePlayer(t *testing.T) {
 	m.st.Repeat = 2
 	if m, _ = m.skip(-1, nil); m.st.Now.ID != "c" {
 		t.Errorf("repeat all went to %s", m.st.Now.ID)
+	}
+}
+
+// Each new track reports initializing for a moment while it loads. Presses in
+// that moment count too.
+func TestSkippingWhileATrackLoads(t *testing.T) {
+	m := skipModel()
+	for _, key := range []string{"n", "n"} {
+		next, cmd := m.updateKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		if m = next.(model); cmd == nil {
+			t.Fatalf("%s was dropped", key)
+		}
+		m.st.Initializing = true
+	}
+	if m.st.Now.ID != "c" {
+		t.Errorf("the cursor stayed on %s", m.st.Now.ID)
 	}
 }
