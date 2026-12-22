@@ -13,15 +13,23 @@ import (
 // channel rather than calling os.Exit, so the desktop asking us to quit still
 // runs the same shutdown as pressing q — the browser has to be closed.
 type mprisControls struct {
-	eng  *engine.Engine
-	quit chan struct{}
+	eng    *engine.Engine
+	volume *systemVolume // nil: only the web player's volume is known
+	quit   chan struct{}
 }
 
 func (c mprisControls) PlayPause() error             { return c.eng.PlayPause() }
 func (c mprisControls) Next() error                  { return c.eng.Next() }
 func (c mprisControls) Prev() error                  { return c.eng.Prev() }
 func (c mprisControls) SeekTo(d time.Duration) error { return c.eng.SeekTo(d) }
-func (c mprisControls) SetVolume(v int) error        { return c.eng.SetVolume(v) }
+func (c mprisControls) SetVolume(v int) error {
+	if c.volume != nil {
+		if err := c.volume.set(v)(); err == nil {
+			return nil
+		}
+	}
+	return c.eng.SetVolume(v)
+}
 
 func (c mprisControls) Quit() {
 	select {

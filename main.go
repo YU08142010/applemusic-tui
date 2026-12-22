@@ -18,6 +18,7 @@ import (
 	"github.com/YU08142010/applemusic-tui/lastfm"
 	"github.com/YU08142010/applemusic-tui/lyrics"
 	"github.com/YU08142010/applemusic-tui/mpris"
+	"github.com/YU08142010/applemusic-tui/sysvolume"
 	"github.com/YU08142010/applemusic-tui/visualizer"
 )
 
@@ -185,6 +186,12 @@ type model struct {
 	scrDone   bool          // already scrobbled this play
 
 	// search overlay
+	// the system volume; sys is nil in tests, sysOK false until it has answered
+	sys      *systemVolume
+	sysOK    bool
+	sysLevel int
+	sysMuted bool
+
 	quitOpen bool // the "Quit amtui?" dialog
 	quitSel  int
 
@@ -457,7 +464,7 @@ func (m model) fetchTileArtCmds() []tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh))
+	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh), m.readVolume())
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -546,7 +553,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A machine with no session bus — a TTY or a container — simply
 		// has no MPRIS, which is not an error worth showing. MPRIS is re-published
 		// after a reconnect because its controls hold the old engine.
-		if srv, err := mpris.Publish(mprisControls{eng: m.eng, quit: m.mprisQuit}); err == nil {
+		if srv, err := mpris.Publish(mprisControls{eng: m.eng, volume: m.sys, quit: m.mprisQuit}); err == nil {
 			m.mpris = srv
 			if !m.mprisListening {
 				m.mprisListening = true
@@ -582,7 +589,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.eng == nil {
 			return m, nil // a reconnect is in flight; readyMsg restarts the loop
 		}
-		return m, m.fetchState()
+		return m, tea.Batch(m.fetchState(), m.readVolume())
+	case sysVolumeMsg:
+		m.sysOK = msg.err == nil
+		if m.sysOK {
+			m.sysLevel, m.sysMuted = msg.level, msg.muted
+			m.applyVolume()
+			m.mpris.Update(mprisState(m.st))
+		}
 	case stateMsg:
 		// A dead session shows up two ways: isAuthorized flips false, or — once
 		// the page has navigated away from MusicKit — the poll fails outright.
@@ -607,6 +621,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.st = newSt
+			webVolume := newSt.Volume
+			m.applyVolume()
 			m.mpris.Update(mprisState(m.st))
 			nowInitializing := m.st.Initializing
 			if m.initPending && nowInitializing {
@@ -672,6 +688,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.st.Now.ID != "" && !m.st.EQ && !eqIsFlat(m.eqGains) {
 				eng, gains := m.eng, m.eqGains
 				cmd = tea.Batch(cmd, doCmd(func() error { return eng.SetEQ(gains) }))
+			}
+			if m.sysOK && webVolume != 100 {
+				eng := m.eng
+				cmd = tea.Batch(cmd, doCmd(func() error { return setWebVolume(eng, 100) }))
 			}
 		}
 		poll := tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pollMsg{} })
@@ -889,9 +909,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case focusRecent:
 			m.recentSel = min(m.recentSel+recentCols, max(0, len(m.recent)-1))
 		default:
-			m.st.Volume = max(m.st.Volume-5, 0)
-			v := m.st.Volume
-			return m, doCmd(func() error { return eng.SetVolume(v) })
+			return m.changeVolume(-5)
 		}
 	case "k", "up":
 		switch m.focus {
@@ -900,9 +918,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case focusRecent:
 			m.recentSel = max(m.recentSel-recentCols, 0)
 		default:
-			m.st.Volume = min(m.st.Volume+5, 100)
-			v := m.st.Volume
-			return m, doCmd(func() error { return eng.SetVolume(v) })
+			return m.changeVolume(5)
 		}
 	case "enter":
 		if m.focus == focusQueue && len(m.st.Queue) > 0 {
@@ -1499,7 +1515,7 @@ func (m model) transportPanel(w int) string {
 	r1 := faint(hints)
 	line1 := l1 + strings.Repeat(" ", max(1, w-width(l1)-width(r1))) + r1
 
-	volSegs := (m.st.Volume + 9) / 17 // 0..6 segments
+	volSegs := min((m.st.Volume+9)/17, 6) // 0..6 segments
 	volSt := faint
 	if m.focus == focusPlayer {
 		volSt = pink
@@ -1660,6 +1676,7 @@ func main() {
 		status:    "starting…",
 		mprisQuit: make(chan struct{}, 1),
 	}
+	m.sys = newSystemVolume(sysvolume.New())
 	m.cfg = loadConfig()
 	m.vizMode = loadVizMode()
 	m.eqGains = loadEQGains()

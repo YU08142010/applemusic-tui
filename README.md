@@ -50,7 +50,7 @@ player through MusicKit:
   session bus.
 - **Themes** — six built-in palettes cycled with `t`, overridable per color in
   a config file, plus an `auto` mode that pulls the accent from the artwork.
-- **Transport** — play/pause, next/prev, seek, volume, shuffle, repeat, and a
+- **Transport** — play/pause, next/prev, seek, system volume, shuffle, repeat, and a
   progress bar drawn as the waveform of what you have already heard.
 - **10-band equalizer** — real Web Audio filters on the playback chain, `Q` to
   swap the visualizer for it, presets cycled with `P`, gains persisted across
@@ -130,7 +130,7 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | `Space` | Play / pause |
 | `n` / `p` | Next / previous track |
 | `Tab` | Cycle focus: queue → recently played → transport |
-| `j` `k` / `↓` `↑` | Queue: move selection · Recent: move a grid row · Transport: volume down / up |
+| `j` `k` / `↓` `↑` | Queue: move selection · Recent: move a grid row · Transport: system volume down / up |
 | `Enter` | Play the selected queue track or recently-played cover |
 | `←` / `→` | Recent: previous / next cover · Transport: seek −5 s / +5 s |
 | `s` | Toggle shuffle |
