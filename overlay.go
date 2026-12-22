@@ -23,19 +23,23 @@ func (m model) curList() []engine.Track {
 	return m.sRes.Recent
 }
 
-func (m model) searchCmd() tea.Cmd {
-	eng, term := m.eng, m.sQuery
+// searchCmd and libraryCmd number their requests: they run side by side, and
+// the answer to an earlier one can come last.
+func (m *model) searchCmd() tea.Cmd {
+	m.sSeq++
+	eng, term, seq := m.eng, m.sQuery, m.sSeq
 	return func() tea.Msg {
 		res, err := eng.Search(term)
-		return searchMsg{res: res, err: err}
+		return searchMsg{res: res, err: err, seq: seq}
 	}
 }
 
-func (m model) libraryCmd() tea.Cmd {
-	eng := m.eng
+func (m *model) libraryCmd() tea.Cmd {
+	m.sSeq++
+	eng, seq := m.eng, m.sSeq
 	return func() tea.Msg {
 		res, err := eng.Library()
-		return searchMsg{res: res, err: err, keepInput: true}
+		return searchMsg{res: res, err: err, keepInput: true, seq: seq}
 	}
 }
 
@@ -49,16 +53,21 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.sInput {
 			if strings.TrimSpace(m.sQuery) != "" {
 				m.sBusy = true
-				return m, m.searchCmd()
+				cmd := m.searchCmd()
+				return m, cmd
 			}
 			m.sBusy = true // empty query = reload library
-			return m, m.libraryCmd()
+			cmd := m.libraryCmd()
+			return m, cmd
 		} else {
 			return m.playResult(m.sSel)
 		}
 	case "tab":
 		m.sTab, m.sSel = (m.sTab+1)%4, 0
 	case "/":
+		if m.sInput {
+			m.sQuery += "/"
+		}
 		m.sInput = true
 	case "backspace":
 		m.sInput = true

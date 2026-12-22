@@ -70,18 +70,10 @@ func (m model) progressGeometry(w int) (x, width int) {
 // sizing in recentPanel. Returns -1 when the click missed a tile, landing in a
 // gap or past the last cover.
 func (m model) recentTileAt(x, panelW int) int {
-	const minGap = 2
-	rows := m.layout().recH - 3 // panel body height
-	artRows := rows - 2
-	artCols := artRows * 2
-	if maxCols := (panelW - (recentCols+1)*minGap) / recentCols; artCols > maxCols {
-		artCols = maxCols - maxCols%2
-		artRows = artCols / 2
-	}
-	if artCols < 6 || artRows < 2 {
+	artCols, _, gap, ok := recentTiles(panelW, m.layout().recH-3) // panel body height
+	if !ok {
 		return -1
 	}
-	gap := (panelW - recentCols*artCols) / (recentCols + 1)
 	start := m.recentSel / recentCols * recentCols
 	for c := 0; c < recentCols; c++ {
 		left := gap*(c+1) + artCols*c
@@ -166,11 +158,8 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue, inRecent bool) (tea.
 	eng := m.eng
 	switch {
 	case inQueue && len(m.st.Queue) > 0:
-		// Same windowing queuePanel uses, so the row under the pointer is the
-		// track that was drawn there.
 		rows := lay.queueRows()
-		start := max(0, min(m.selIdx-rows/2, len(m.st.Queue)-rows))
-		i := start + msg.Y - lay.queueTop()
+		i := m.queueStart(rows) + msg.Y - lay.queueTop()
 		if i < 0 || i >= len(m.st.Queue) {
 			return m, nil
 		}

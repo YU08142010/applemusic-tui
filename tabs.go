@@ -86,7 +86,8 @@ func (m model) openSearch() (model, tea.Cmd) {
 	m.searchOpen, m.sInput = true, true
 	if strings.TrimSpace(m.sQuery) == "" {
 		m.sBusy, m.sTab, m.sSel = true, 0, 0
-		return m, m.libraryCmd()
+		cmd := m.libraryCmd()
+		return m, cmd
 	}
 	return m, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	colorful "github.com/lucasb-eyer/go-colorful"
 )
 
 func TestApplyThemeSwitchesPalette(t *testing.T) {
@@ -237,4 +238,12 @@ func TestAccentTrioIsReadable(t *testing.T) {
 	if vlo >= v {
 		t.Errorf("accentLo value %.2f is not darker than accent %.2f", vlo, v)
 	}
+}
+
+func hexToHSV(hex string) (h, s, v float64) {
+	c, err := colorful.Hex(hex)
+	if err != nil {
+		return 0, 0, 0
+	}
+	return c.Hsv()
 }

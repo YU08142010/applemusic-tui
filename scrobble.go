@@ -99,7 +99,13 @@ func (m *model) advanceScrobble(elapsed time.Duration) tea.Cmd {
 		return nil
 	}
 
-	if key != m.scrKey {
+	// Repeat one, or the same track twice in the queue, only shows as the
+	// position going from the end back to the start.
+	const edge = 5 * time.Second
+	again := m.scrPos > m.st.Dur-edge && m.st.Pos < edge && m.st.Dur > 2*edge
+	m.scrPos = m.st.Pos
+
+	if key != m.scrKey || again {
 		m.scrKey, m.scrPlayed, m.scrDone = key, 0, false
 		m.scrStart = time.Now()
 		client, track := m.scrobbler, scrobbleTrack(now)
@@ -128,9 +134,9 @@ func (m *model) advanceScrobble(elapsed time.Duration) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := client.Scrobble(ctx, track, started); err != nil {
-			return noteMsg(err.Error())
+			return scrobbleMsg(err.Error())
 		}
-		return noteMsg("scrobbled · " + track.Title)
+		return scrobbleMsg("scrobbled · " + track.Title)
 	}
 }
 

@@ -1,8 +1,7 @@
 package mpris
 
 // The conversion from player state to what MPRIS publishes is plain data
-// shuffling with no D-Bus calls in it, so it lives outside the build tag and
-// gets tested on any host rather than only on Linux.
+// shuffling with no D-Bus calls in it, so it can be tested without a bus.
 
 import (
 	"time"

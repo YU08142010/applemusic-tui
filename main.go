@@ -56,10 +56,12 @@ type (
 	tickMsg   time.Time
 	pollMsg   struct{}
 	statusMsg string
-	noteMsg   string
-	readyMsg  struct{ eng *engine.Engine }
-	failMsg   struct{ err error }
-	stateMsg  struct {
+	noteMsg   string // an action on the player failed
+	// scrobbleMsg is a note from Last.fm, which has no say in what is loading.
+	scrobbleMsg string
+	readyMsg    struct{ eng *engine.Engine }
+	failMsg     struct{ err error }
+	stateMsg    struct {
 		st  engine.State
 		err error
 	}
@@ -67,6 +69,7 @@ type (
 		res       engine.SearchResults
 		err       error
 		keepInput bool // library load keeps the input focused
+		seq       int  // which request this answers
 	}
 	lyricsMsg struct {
 		id string // track the lyrics belong to
@@ -175,7 +178,7 @@ type model struct {
 	acctBusy    bool // a sign-out is in flight
 	acct        engine.Account
 
-	// desktop integration; nil off Linux or without a session bus
+	// desktop integration; nil without a session bus
 	mpris     *mpris.Server
 	mprisQuit chan struct{}
 
@@ -185,8 +188,8 @@ type model struct {
 	scrStart  time.Time     // wall clock when it started, for the timestamp
 	scrPlayed time.Duration // time actually listened, so a seek cannot fake it
 	scrDone   bool          // already scrobbled this play
+	scrPos    time.Duration // where it was at the last tick
 
-	// search overlay
 	// a skip shown here that the player has not reported yet
 	skipping bool
 	skipAt   float64
@@ -204,12 +207,14 @@ type model struct {
 	quitOpen bool // the "Quit amtui?" dialog
 	quitSel  int
 
+	// search overlay
 	searchOpen bool
 	sInput     bool
 	cursor     *cursor // where the terminal's cursor goes, for input methods
 	sQuery     string
 	sTab, sSel int
 	sBusy      bool
+	sSeq       int // the newest request for the list
 	sRes       engine.SearchResults
 }
 
@@ -275,17 +280,18 @@ func (m *model) resetAudioInitialization() {
 }
 
 func (m *model) failAudioInitialization() {
-	m.initPending = false
-	m.initSeen = false
-	m.initReadyPolls = 0
+	m.resetAudioInitialization()
 	m.initFailed = true
-	m.initStart = 0
-	m.initTimerActive = false
+}
+
+// spinner is the current frame of the waiting animation.
+func (m model) spinner() string {
+	sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+	return string(sp[int(m.t*12)%len(sp)])
 }
 
 func (m model) audioInitializingLine() string {
-	sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-	return lipgloss.NewStyle().Foreground(accentHi).Render(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
+	return lipgloss.NewStyle().Foreground(accentHi).Render(" "+m.spinner()+" ") +
 		lipgloss.NewStyle().Foreground(fgDim).Render(audioInitializingText)
 }
 
@@ -595,12 +601,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case mprisQuitMsg:
-		m.closeVisualizerAsync()
-		m.mpris.Close()
-		if m.eng != nil {
-			m.eng.Close()
-		}
-		return m, tea.Quit
+		return m.quit()
 	case visualizerOpenedMsg:
 		if m.phase != phaseReady || !m.vizOpening {
 			if msg.service != nil {
@@ -761,6 +762,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.artCache.put(msg.id, msg.img)
 			m.applyAutoTheme()
 		}
+	case scrobbleMsg:
+		m.note, m.noteAt = string(msg), m.t
 	case noteMsg:
 		m.note, m.noteAt = string(msg), m.t
 		m.loading = "" // action failed — stop the spinner
@@ -768,6 +771,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.failAudioInitialization()
 		}
 	case searchMsg:
+		// Recently played only comes with a library load, and is wanted even
+		// when a newer request has the list by now.
+		var covers tea.Cmd
+		if len(msg.res.Recent) > 0 {
+			m.recent = msg.res.Recent
+			m.recentSel = min(m.recentSel, len(m.recent)-1)
+			covers = tea.Batch(m.fetchTileArtCmds()...)
+		}
+		if msg.seq != m.sSeq {
+			return m, covers
+		}
 		m.sBusy = false
 		if msg.err != nil {
 			m.note, m.noteAt = msg.err.Error(), m.t
@@ -779,13 +793,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.keepInput && m.sTab == 0 {
 			m.sTab = 1 // catalog search has no RECENT — land on SONGS
 		}
-		// Only a library load carries recently played; a catalog search must
-		// not wipe the grid.
-		if len(msg.res.Recent) > 0 {
-			m.recent = msg.res.Recent
-			m.recentSel = min(m.recentSel, len(m.recent)-1)
-			return m, tea.Batch(m.fetchTileArtCmds()...)
-		}
+		return m, covers
 	case tileArtMsg:
 		if m.tileArt == nil {
 			m.tileArt = map[string]image.Image{}
@@ -1022,12 +1030,18 @@ func pad(s string, w int) string {
 	return s + strings.Repeat(" ", max(0, w-n))
 }
 
+// centeredRows puts s in the middle of a w×rows block.
 func centeredRows(s string, w, rows int) string {
+	return middleRow(strings.Repeat(" ", max(0, (w-lipgloss.Width(s))/2))+s, w, rows)
+}
+
+// middleRow is a w×rows block that is blank but for s on its middle row.
+func middleRow(s string, w, rows int) string {
 	var b strings.Builder
 	for r := 0; r < rows; r++ {
 		line := ""
 		if r == rows/2 {
-			line = strings.Repeat(" ", max(0, (w-lipgloss.Width(s))/2)) + s
+			line = s
 		}
 		b.WriteString(pad(line, w) + "\n")
 	}
@@ -1049,26 +1063,18 @@ func (m model) queuePanel(w, h int) string {
 	var b strings.Builder
 	rows := h - 1
 	if m.loading != "" && m.loadHideQueue {
-		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-		line := lipgloss.NewStyle().Foreground(accentHi).Render(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
+		line := lipgloss.NewStyle().Foreground(accentHi).Render(" "+m.spinner()+" ") +
 			lipgloss.NewStyle().Foreground(fgDim).Render("loading ") +
 			lipgloss.NewStyle().Foreground(fgBright).Bold(true).Render(m.loading) +
 			lipgloss.NewStyle().Foreground(fgDim).Render("…")
-		for r := 0; r < rows; r++ {
-			s := ""
-			if r == rows/2 {
-				s = line
-			}
-			b.WriteString(pad(s, w) + "\n")
-		}
-		return strings.TrimRight(b.String(), "\n")
+		return middleRow(line, w, rows)
 	}
 	q := m.st.Queue
 	if len(q) == 0 {
 		empty := lipgloss.NewStyle().Foreground(fgFaint).Render(" queue is empty — press / to search")
 		return pad(empty, w)
 	}
-	start := max(0, min(m.selIdx-rows/2, len(q)-rows))
+	start := m.queueStart(rows)
 	for r := 0; r < rows; r++ {
 		i := start + r
 		if i >= len(q) {
@@ -1092,6 +1098,29 @@ func (m model) queuePanel(w, h int) string {
 		b.WriteString(pad(line, w) + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// queueStart is the first track on screen: the list scrolls with the selection.
+func (m model) queueStart(rows int) int {
+	return max(0, min(m.selIdx-rows/2, len(m.st.Queue)-rows))
+}
+
+// recentTiles sizes the covers of the grid for a panel w wide with rows for its
+// body, and the space between them. ok is false when they would be too small.
+func recentTiles(w, rows int) (artCols, artRows, gap int, ok bool) {
+	// Covers are square in half-block cells: two columns per row. Start from the
+	// height available and shrink if the width is the tighter bound.
+	const minGap = 2
+	artRows = rows - 2 // two text lines under every cover
+	artCols = artRows * 2
+	if maxCols := (w - (recentCols+1)*minGap) / recentCols; artCols > maxCols {
+		artCols = maxCols - maxCols%2
+		artRows = artCols / 2
+	}
+	// The slack spreads into equal margins at both edges and between the tiles,
+	// which centers the row in the panel.
+	gap = (w - recentCols*artCols) / (recentCols + 1)
+	return artCols, artRows, gap, artCols >= 6 && artRows >= 2
 }
 
 // recentTitle counts the grid rows so the scroll position is visible.
@@ -1121,23 +1150,13 @@ func (m model) recentPanel(w, h int) string {
 	if len(m.recent) == 0 {
 		return centeredRows(faint.Render(" nothing played yet"), w, rows)
 	}
-	// Covers are square in half-block cells: two columns per row. Start from the
-	// height available and shrink if the width is the tighter bound.
-	const minGap = 2
-	artRows := rows - 2 // two text lines under every cover
-	artCols := artRows * 2
-	if maxCols := (w - (recentCols+1)*minGap) / recentCols; artCols > maxCols {
-		artCols = maxCols - maxCols%2
-		artRows = artCols / 2
-	}
-	if artCols < 6 || artRows < 2 {
+	artCols, artRows, gap, ok := recentTiles(w, rows)
+	if !ok {
 		return centeredRows(faint.Render(" pane too narrow for covers"), w, rows)
 	}
 	// Tiles are exactly as wide as their cover, so a caption never sticks out
-	// past the artwork above it. The slack spreads into equal margins at both
-	// edges and between the tiles, which centers the row in the panel.
+	// past the artwork above it.
 	tileW := artCols
-	gap := (w - recentCols*artCols) / (recentCols + 1)
 
 	start := m.recentSel / recentCols * recentCols
 	grid := make([]string, artRows+2)
@@ -1406,23 +1425,11 @@ func (m model) lyricsWidth() int {
 // cover so the two can sit side by side.
 func (m model) lyricsText(w, rows int) string {
 	faint := lipgloss.NewStyle().Foreground(fgFaint)
-	center := func(s string) string {
-		var b strings.Builder
-		for r := 0; r < rows; r++ {
-			line := ""
-			if r == rows/2 {
-				line = s
-			}
-			b.WriteString(pad(line, w) + "\n")
-		}
-		return strings.TrimRight(b.String(), "\n")
-	}
 	switch {
 	case m.lyBusy:
-		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-		return center(faint.Render(" " + string(sp[int(m.t*12)%len(sp)]) + " looking up lyrics…"))
+		return middleRow(faint.Render(" "+m.spinner()+" looking up lyrics…"), w, rows)
 	case len(m.ly.Lines) == 0:
-		return center(faint.Render(" no lyrics for this track"))
+		return middleRow(faint.Render(" no lyrics for this track"), w, rows)
 	}
 	// pick the line to center on: by timestamp when synced, by progress when plain
 	cur := -1
@@ -1466,7 +1473,7 @@ func fmtLongTime(d time.Duration) string {
 	if s >= 3600 {
 		return fmt.Sprintf("%d:%02d:%02d", s/3600, (s%3600)/60, s%60)
 	}
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
+	return fmtTime(d)
 }
 
 // queueTitle labels the queue panel with the position and the time left,
@@ -1514,8 +1521,7 @@ func (m model) transportPanel(w int) string {
 	if m.audioInitializing() {
 		l1 = m.audioInitializingLine()
 	} else if m.loading != "" {
-		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-		l1 = pink(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
+		l1 = pink(" "+m.spinner()+" ") +
 			dim("loading ") + colored(fgBright, true, m.loading) + dim("…")
 	}
 	// The hints share this row with the track title, so on a narrow terminal
@@ -1572,9 +1578,7 @@ func (m model) bootView() string {
 		// open()'s AMTUI_CHROME hint must stay readable on an 80-col terminal.
 		line = lipgloss.NewStyle().Width(max(1, min(m.w-4, 76))).Render(full)
 	} else {
-		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-		line = lipgloss.NewStyle().Foreground(fgDim).
-			Render(string(sp[int(m.t*12)%len(sp)]) + " " + m.status)
+		line = lipgloss.NewStyle().Foreground(fgDim).Render(m.spinner() + " " + m.status)
 	}
 	return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center,
 		logo+"\n"+sub+"\n\n"+line)

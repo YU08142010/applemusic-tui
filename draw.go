@@ -35,7 +35,7 @@ func (m memo[K, V]) get(key K, compute func() V) V {
 
 type inkKey struct {
 	profile termenv.Profile
-	fg, bg  lipgloss.Color
+	fg      lipgloss.Color
 	bold    bool
 	text    string
 }

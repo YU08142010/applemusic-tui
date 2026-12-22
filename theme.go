@@ -90,17 +90,22 @@ func stripComment(line string) string {
 
 // parseConfig reads a deliberately small TOML subset: `[section]` headers and
 // `key = value` lines, `#` comments, optional quotes around values. Keys come
-// back as "section.key". A hand-rolled parser keeps the module dependency-free.
+// back as "section.key".
 // ponytail: no arrays, no nesting, no types — add a real TOML library only if
 // the config actually grows to need them.
 func parseConfig(r io.Reader) map[string]string {
 	out := map[string]string{}
-	scanConfig(r, func(key, value string, _ int, _ string) { out[key] = value })
+	scanConfig(r, func(key, value string, _ int, _ string) {
+		if key != "" {
+			out[key] = value
+		}
+	})
 	return out
 }
 
 // scanConfig calls set for every setting, with its line number and the line
-// without its comment.
+// without its comment. A line that is neither a setting nor a section header
+// goes to set with no key.
 func scanConfig(r io.Reader, set func(key, value string, line int, text string)) {
 	section := ""
 	sc := bufio.NewScanner(r)
@@ -112,11 +117,9 @@ func scanConfig(r io.Reader, set func(key, value string, line int, text string))
 			section = strings.TrimSpace(line[1 : len(line)-1])
 		default:
 			k, v, ok := strings.Cut(line, "=")
-			if !ok {
-				continue
-			}
 			k = strings.TrimSpace(k)
-			if k == "" {
+			if !ok || k == "" {
+				set("", "", n, line)
 				continue
 			}
 			v = strings.Trim(strings.TrimSpace(v), `"`)
@@ -266,15 +269,6 @@ func pulse(c lipgloss.Color, amount float64) lipgloss.Color {
 	h, s, v := col.Hsv()
 	v = math.Min(v+amount*pulseGain, 1)
 	return lipgloss.Color(colorful.Hsv(h, s, v).Hex())
-}
-
-// hexToHSV is a test and debugging helper for asserting on generated colors.
-func hexToHSV(hex string) (h, s, v float64) {
-	c, err := colorful.Hex(hex)
-	if err != nil {
-		return 0, 0, 0
-	}
-	return c.Hsv()
 }
 
 // applyAutoTheme re-derives the accent trio from the current artwork. Only the

@@ -289,10 +289,6 @@ func quantize(img *image.RGBA) *image.Paletted {
 	return out
 }
 
-func encodeSixel(img image.Image) string {
-	return sixelPaletted(quantize(resize(img, img.Bounds().Dx(), img.Bounds().Dy())))
-}
-
 // sixelPaletted writes img as one sixel sequence: six pixel rows per band, one
 // pass over the band per colour, repeated characters run-length encoded.
 func sixelPaletted(img *image.Paletted) string {

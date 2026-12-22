@@ -1,6 +1,6 @@
-// Package engine drives a headed Chromium running music.apple.com via CDP. The
-// window stays mostly offscreen through the first full playback initialization,
-// then minimizes. All player operations go through window.MusicKit.
+// Package engine drives a browser running music.apple.com via CDP: headless by
+// default, else a window kept out of sight. All player operations go through
+// window.MusicKit.
 package engine
 
 import (
@@ -185,16 +185,6 @@ var setWindowBounds = func(ctx context.Context, b *cdpbrowser.Bounds) error {
 	}))
 }
 
-// parkOffscreen keeps the headed browser playable while moving almost all of
-// its normal window outside the visible desktop.
-func parkOffscreen(ctx context.Context) error {
-	return setWindowBounds(ctx, parkedWindowBounds())
-}
-
-func minimizeWindow(ctx context.Context) error {
-	return setWindowBounds(ctx, minimizedWindowBounds())
-}
-
 func playableWindowBounds(current *cdpbrowser.Bounds, park bool) *cdpbrowser.Bounds {
 	if current == nil || current.WindowState != cdpbrowser.WindowStateMinimized {
 		return nil
@@ -221,8 +211,10 @@ func ensurePlayableWindow(ctx context.Context, park bool) error {
 	}))
 }
 
+// parkOffscreen keeps the headed browser playable while moving almost all of
+// its normal window outside the visible desktop.
 func (cdpWindowController) parkOffscreen(ctx context.Context) error {
-	return parkOffscreen(ctx)
+	return setWindowBounds(ctx, parkedWindowBounds())
 }
 
 func (cdpWindowController) ensurePlayable(ctx context.Context) error {
@@ -230,7 +222,7 @@ func (cdpWindowController) ensurePlayable(ctx context.Context) error {
 }
 
 func (cdpWindowController) minimize(ctx context.Context) error {
-	return minimizeWindow(ctx)
+	return setWindowBounds(ctx, minimizedWindowBounds())
 }
 
 func (e *Engine) windowController() windowController {
@@ -560,14 +552,14 @@ func (e *Engine) QueueNext(kind, id string) error {
 	if !kinds[kind] {
 		return fmt.Errorf("unknown kind %q", kind)
 	}
-	return e.do(fmt.Sprintf(queueNextJS, kind, jsStr(id)))
+	return e.do(fmt.Sprintf(queueJS, "playNext", kind, jsStr(id)))
 }
 
 func (e *Engine) QueueLater(kind, id string) error {
 	if !kinds[kind] {
 		return fmt.Errorf("unknown kind %q", kind)
 	}
-	return e.do(fmt.Sprintf(queueLaterJS, kind, jsStr(id)))
+	return e.do(fmt.Sprintf(queueJS, "playLater", kind, jsStr(id)))
 }
 
 func (e *Engine) results(js string) (SearchResults, error) {

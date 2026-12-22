@@ -55,13 +55,21 @@ type configMistake struct {
 // setting given twice only the last counts, as it does when read.
 func configMistakes(r io.Reader) []configMistake {
 	found := map[string]configMistake{}
+	var out []configMistake
 	scanConfig(r, func(key, value string, line int, text string) {
+		if key == "" {
+			problem := "not key = value, ignored"
+			if strings.HasPrefix(text, "[") {
+				problem = "no closing ], ignored"
+			}
+			out = append(out, configMistake{line, text, problem})
+			return
+		}
 		delete(found, key)
 		if problem := configProblem(key, value); problem != "" {
 			found[key] = configMistake{line, text, problem}
 		}
 	})
-	var out []configMistake
 	for _, m := range found {
 		out = append(out, m)
 	}

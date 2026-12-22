@@ -164,3 +164,8 @@ func TestPlaceKeepsTheCoverSquare(t *testing.T) {
 		t.Fatalf("drew %d pixels in rows %d..%d, want 3600 in 7..66", total, top, bottom)
 	}
 }
+
+// encodeSixel draws a whole image at its own size.
+func encodeSixel(img image.Image) string {
+	return sixelPaletted(quantize(resize(img, img.Bounds().Dx(), img.Bounds().Dy())))
+}

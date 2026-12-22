@@ -8,6 +8,7 @@ package mpris
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -26,7 +27,21 @@ type Server struct {
 	props *prop.Properties
 	ctl   Controls
 
+	mu   sync.Mutex // guards last, which D-Bus calls read
 	last State
+}
+
+// remember records the state just published.
+func (s *Server) remember(st State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last = st
+}
+
+func (s *Server) lastState() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.last
 }
 
 // Publish claims the bus name and exports the player. A desktop without a
@@ -172,7 +187,7 @@ func (s *Server) Update(st State) {
 	if jumped(s.last.Position, st.Position) && st.TrackID == s.last.TrackID {
 		s.conn.Emit(objectPath, playIface+".Seeked", st.Position.Microseconds())
 	}
-	s.last = st
+	s.remember(st)
 }
 
 type rootHandler struct{ s *Server }
@@ -208,14 +223,14 @@ func (h playerHandler) Previous() *dbus.Error  { return toDBusError(h.s.ctl.Prev
 // toggle, so they act on the state we last published rather than blindly
 // toggling — a Pause on an already-paused player must not start it.
 func (h playerHandler) Play() *dbus.Error {
-	if h.s.last.Playing {
+	if h.s.lastState().Playing {
 		return nil
 	}
 	return toDBusError(h.s.ctl.PlayPause())
 }
 
 func (h playerHandler) Pause() *dbus.Error {
-	if !h.s.last.Playing {
+	if !h.s.lastState().Playing {
 		return nil
 	}
 	return toDBusError(h.s.ctl.PlayPause())
@@ -226,15 +241,16 @@ func (h playerHandler) Pause() *dbus.Error {
 func (h playerHandler) Stop() *dbus.Error { return h.Pause() }
 
 // SeekBy is exported as Seek. The Go name differs because a method called
-// Seek taking an int64 trips vet's io.Seeker check, and vet runs in CI.
+// Seek taking an int64 trips vet's io.Seeker check.
 func (h playerHandler) SeekBy(offset int64) *dbus.Error {
-	target := h.s.last.Position + time.Duration(offset)*time.Microsecond
-	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, h.s.last.Duration))))
+	last := h.s.lastState()
+	target := last.Position + time.Duration(offset)*time.Microsecond
+	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, last.Duration))))
 }
 
 func (h playerHandler) SetPosition(_ dbus.ObjectPath, position int64) *dbus.Error {
 	target := time.Duration(position) * time.Microsecond
-	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, h.s.last.Duration))))
+	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, h.s.lastState().Duration))))
 }
 
 func (h playerHandler) OpenUri(string) *dbus.Error {

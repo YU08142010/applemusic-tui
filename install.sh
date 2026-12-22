@@ -255,15 +255,16 @@ warn_no_browser() {
 
 install_chrome_linux() {
 	if command -v apt-get >/dev/null 2>&1; then
+		chrome_arch=$(dpkg --print-architecture)
 		if confirm "Download and install Google Chrome (.deb, needs sudo)?"; then
-			chrome_deb=$BUILD_DIR/google-chrome-stable_current_amd64.deb
+			chrome_deb=$BUILD_DIR/google-chrome-stable_current_$chrome_arch.deb
 			if command -v curl >/dev/null 2>&1; then
 				curl -fsSL -o "$chrome_deb" \
-					https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb ||
+					"https://dl.google.com/linux/direct/google-chrome-stable_current_$chrome_arch.deb" ||
 					die "cannot download the Google Chrome package"
 			elif command -v wget >/dev/null 2>&1; then
 				wget -qO "$chrome_deb" \
-					https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb ||
+					"https://dl.google.com/linux/direct/google-chrome-stable_current_$chrome_arch.deb" ||
 					die "cannot download the Google Chrome package"
 			else
 				die "curl or wget is required to download Google Chrome"

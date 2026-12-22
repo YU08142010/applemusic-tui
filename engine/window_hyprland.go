@@ -124,6 +124,10 @@ func (h hyprlandWindowController) ensurePlayable(ctx context.Context) error {
 	return nil
 }
 
+// X11 and friends let a normal window sit fully offscreen and keep rendering,
+// so the CDP park/minimize pair works as written.
+func defaultWindowController() windowController { return cdpWindowController{} }
+
 func browserPID(ctx context.Context) int {
 	if c := chromedp.FromContext(ctx); c != nil && c.Browser != nil {
 		if p := c.Browser.Process(); p != nil {

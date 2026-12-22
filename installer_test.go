@@ -791,3 +791,26 @@ func logValue(log, key string) string {
 	}
 	return ""
 }
+
+// Chrome is asked for in the machine's own architecture.
+func TestInstallScriptDownloadsChromeForThisArchitecture(t *testing.T) {
+	script := string(mustReadFile(t, "install.sh"))
+	start := strings.Index(script, "install_chrome_linux() {")
+	end := strings.Index(script, "ensure_browser() {")
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			stubs := `BUILD_DIR=` + shellQuote(t.TempDir()) + `
+confirm() { return 0; }
+die() { exit 1; }
+apt-get() { :; }
+dpkg() { echo ` + arch + `; }
+curl() { echo "$4"; exit 0; }
+`
+			out, err := exec.Command("sh", "-c", stubs+script[start:end]+"install_chrome_linux").CombinedOutput()
+			want := "https://dl.google.com/linux/direct/google-chrome-stable_current_" + arch + ".deb"
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Errorf("asked for %q (%v), want %s", out, err, want)
+			}
+		})
+	}
+}

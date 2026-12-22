@@ -629,14 +629,10 @@ const playItemJS = `(() => {
   return true;
 })()`
 
-const queueNextJS = `(() => {
+// queueJS takes playNext or playLater, then the kind and id of what to add.
+const queueJS = `(() => {
   ` + trapJS + `
-  trap('playNext')(MusicKit.getInstance().playNext({ %s: %s }));
-  return true;
-})()`
-const queueLaterJS = `(() => {
-  ` + trapJS + `
-  trap('playLater')(MusicKit.getInstance().playLater({ %s: %s }));
+  trap('%[1]s')(MusicKit.getInstance().%[1]s({ %[2]s: %[3]s }));
   return true;
 })()`
 
