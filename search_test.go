@@ -161,3 +161,14 @@ func TestQuitAsksFirst(t *testing.T) {
 		t.Error("clicking Quit did not quit")
 	}
 }
+
+// The title and the two buttons say it all.
+func TestQuitDialogHasNoExplanations(t *testing.T) {
+	ascii(t)
+	dialog := tabModel(100, 34).quitDialog()
+	for _, extra := range []string{"Music will stop", "y quit", "to choose"} {
+		if strings.Contains(dialog, extra) {
+			t.Errorf("the dialog still explains itself: %q", extra)
+		}
+	}
+}

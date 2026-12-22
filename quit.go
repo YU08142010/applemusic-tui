@@ -45,7 +45,7 @@ func (m model) updateQuit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // Rows and columns inside the dialog, counted from its border, for the mouse.
 const (
-	quitButtonRow = 5
+	quitButtonRow = 4
 	quitGap       = 4
 	quitWidth     = 44
 )
@@ -68,11 +68,9 @@ func (m model) quitDialog() string {
 	lines := []string{
 		"",
 		center.Bold(true).Foreground(fgBright).Render("Quit amtui?"),
-		center.Foreground(fgDim).Render("Music will stop playing."),
 		"",
 		strings.Repeat(" ", quitButtonX()-1) + buttons[0] + strings.Repeat(" ", quitGap) + buttons[1],
 		"",
-		center.Foreground(fgFaint).Render("y quit · n cancel · ←→ and ↵ to choose"),
 	}
 	for i := range lines {
 		lines[i] = pad(lines[i], quitWidth)
