@@ -88,7 +88,7 @@ const stateJS = `(async () => {
     repeat: mk.repeatMode || 0,
     now: now ? fmt(now) : null,
     queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
-    queue: q ? q.items.slice(0, 200).map(fmt) : [],
+    queue: q ? q.items.map(fmt) : [],
   });
 })()`
 

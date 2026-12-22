@@ -121,3 +121,24 @@ func TestSkipsPressedSlowlyStillLoadOnlyTheLastTrack(t *testing.T) {
 		t.Fatalf("changes %v", changes)
 	}
 }
+
+// The queue on screen is the whole queue, however long, or the playing track
+// drops out of it.
+func TestStateCarriesTheWholeQueue(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, skipMock, nil)
+	eval(t, ctx, `__mock.mk.queue.items = Array.from({ length: 1000 }, (_, n) => ({ id: 's' + n,
+	  attributes: { name: 'Song ' + n, artistName: 'An artist', albumName: 'An album', durationInMillis: 200000,
+	    artwork: { url: 'https://example.com/image/thumb/Music/v4/00/11/22/abcdef/{w}x{h}bb.jpg' } } }));
+	  __mock.mk.queue.position = 640;`, nil)
+	e := &Engine{ctx: ctx}
+	start := time.Now()
+	st, err := e.State()
+	t.Logf("state of 1000 tracks took %v", time.Since(start))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Queue) != 1000 || st.QueuePos != 640 || st.Queue[640].Title != "Song 640" {
+		t.Fatalf("%d tracks, at %d", len(st.Queue), st.QueuePos)
+	}
+}
