@@ -242,6 +242,41 @@ const seekJS = `(() => {
     }
     return b.length === 0;
   };
+  // MusicKit sometimes drops the audio around its old position and then never
+  // moves, saying it is playing all the while. Moving the element itself into
+  // what it kept finishes the seek.
+  const stranded = (a) => {
+    const b = a.buffered;
+    if (a.seeking || !b.length) return false;
+    for (let i = 0; i < b.length; i++) {
+      if (a.currentTime >= b.start(i) - 0.1 && a.currentTime <= b.end(i)) return false;
+    }
+    return true;
+  };
+  // There is no event for "done": the position moves before the seek is over
+  // (a pause is lost until then), and audio can still be dropped afterwards. So
+  // it has to look right for a moment.
+  const arrive = (audio, to, started) => {
+    let good = 0, bad = 0;
+    return waitFor(() => {
+      if (item() !== started) return true;
+      const now = Date.now();
+      if (audio && stranded(audio)) {
+        good = 0;
+        bad = bad || now;
+        if (now - bad > 700 && held(audio, to)) {
+          audio.currentTime = Math.max(to, audio.buffered.start(0) + 0.05);
+          bad = 0;
+        }
+        return false;
+      }
+      bad = 0;
+      const there = mk.currentPlaybackTime - to > -1.5 && mk.currentPlaybackTime - to < 2.5 &&
+        mk.playbackState !== 6 && !(audio && audio.seeking);
+      good = there ? good || now : 0;
+      return there && now - good >= 300;
+    }, 30000, 'seek'); // the player itself can take well over ten seconds
+  };
   const seek = async () => {
     let el = null, wasMuted = false, started = item();
     try {
@@ -249,7 +284,7 @@ const seekJS = `(() => {
       while (done !== window.__amtuiSeekTarget && item() === started) {
         const to = done = window.__amtuiSeekTarget;
         const audio = document.getElementById('apple-music-player') || document.querySelector('audio');
-        if (!el && mk.playbackState !== 2 && audio && !held(audio, to)) {
+        if (!el && mk.playbackState !== 2 && audio && audio.paused && !held(audio, to)) {
           el = audio;
           wasMuted = el.muted;
           el.muted = true;
@@ -259,11 +294,7 @@ const seekJS = `(() => {
           await waitFor(() => mk.playbackState === 2 && !el.paused, 5000, 'seek');
         }
         trap('seek')(mk.seekToTime(to));
-        // The position moves before the seek is over, and until it is over a
-        // pause is lost.
-        await waitFor(() => item() !== started ||
-          (Math.abs(mk.currentPlaybackTime - to) < 1.5 && mk.playbackState !== 6 && !(audio && audio.seeking)),
-          5000, 'seek');
+        await arrive(audio, to, started);
       }
       // Another track chosen meanwhile is left to play.
       if (el && !window.__amtuiSeekResume && item() === started) {
