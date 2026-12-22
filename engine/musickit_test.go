@@ -292,28 +292,39 @@ func TestStateHiddenStallRequiresExactMinimizedLoadingSignature(t *testing.T) {
 	}
 }
 
-func TestJumpWaitsForColdPlaybackAndDoesNotAwaitSkipPromise(t *testing.T) {
+// jumpMock behaves like the real queue on a direct index change: the position
+// lands first, the item is loaded noticeably later, and the returned promise may
+// never settle.
+const jumpMock = `(() => {
+  const state = window.__mock = { pos: 0, jumps: [], skips: 0 };
+  const cp = window.__mock.cp = { _deferredPlay: {} };
+  const skip = () => { state.skips++; return new Promise(() => {}); };
+  const mk = {
+    playbackState: 4,
+    volume: 1,
+    nowPlayingItem: { id: '0', attributes: { name: 'Track 0' } },
+    queue: {
+      items: [0, 1, 2, 3].map((n) => ({ id: String(n), attributes: { name: 'Track ' + n } })),
+      get position() { return state.pos; },
+    },
+    services: { mediaItemPlayback: { _currentPlayer: cp } },
+    changeToMediaAtIndex(i) {
+      state.jumps.push(i);
+      setTimeout(() => { state.pos = i; mk.nowPlayingItem = undefined; }, 20);
+      setTimeout(() => { mk.nowPlayingItem = mk.queue.items[i]; }, 250);
+      return new Promise(() => {});
+    },
+    skipToNextItem: skip,
+    skipToPreviousItem: skip,
+  };
+  window.MusicKit = { getInstance: () => mk };
+})()`
+
+// Walking there one skip at a time plays a slice of every track on the way, so
+// a jump has to go straight to the chosen index.
+func TestJumpGoesStraightToTheChosenTrackAfterColdPlayback(t *testing.T) {
 	ctx := testPage(t)
-	eval(t, ctx, `(() => {
-	  const state = window.__mock = { pos: 0, calls: 0 };
-	  const cp = { _deferredPlay: {} };
-	  const queue = {
-	    items: [{}, {}, {}, {}],
-	    get position() { return state.pos; },
-	  };
-	  const mk = {
-	    queue,
-	    services: { mediaItemPlayback: { _currentPlayer: cp } },
-	    skipToNextItem() {
-	      state.calls++;
-	      setTimeout(() => state.pos++, 20);
-	      return new Promise(() => {});
-	    },
-	    skipToPreviousItem() { return new Promise(() => {}); },
-	  };
-	  window.MusicKit = { getInstance: () => mk };
-	  window.__mock.cp = cp;
-	})()`, nil)
+	eval(t, ctx, jumpMock, nil)
 
 	var ok bool
 	eval(t, ctx, fmt.Sprintf(jumpJS, 3), &ok)
@@ -322,26 +333,150 @@ func TestJumpWaitsForColdPlaybackAndDoesNotAwaitSkipPromise(t *testing.T) {
 	}
 
 	time.Sleep(80 * time.Millisecond)
-	var calls int
-	eval(t, ctx, `window.__mock.calls`, &calls)
-	if calls != 0 {
-		t.Fatalf("skip started during cold playback: calls=%d", calls)
+	var early int
+	eval(t, ctx, `window.__mock.jumps.length + window.__mock.skips`, &early)
+	if early != 0 {
+		t.Fatalf("queue moved during cold playback: calls=%d", early)
 	}
 
 	eval(t, ctx, `window.__mock.cp._deferredPlay = undefined`, nil)
-	deadline := time.Now().Add(700 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		var pos int
-		eval(t, ctx, `window.__mock.pos`, &pos)
-		if pos == 3 {
-			return
+	waitForJS(t, ctx, `window.__amtuiJumpRunning === false`, 700*time.Millisecond)
+
+	var got struct {
+		Jumps []int `json:"jumps"`
+		Skips int   `json:"skips"`
+	}
+	eval(t, ctx, `window.__mock`, &got)
+	if got.Skips != 0 || len(got.Jumps) != 1 || got.Jumps[0] != 3 {
+		t.Fatalf("jumps=%v skips=%d, want one direct jump to 3", got.Jumps, got.Skips)
+	}
+}
+
+func TestRepeatedJumpsOnlyPlayTheLatestChoice(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, jumpMock, nil)
+
+	var ok bool
+	eval(t, ctx, fmt.Sprintf(jumpJS, 3), &ok)
+	eval(t, ctx, fmt.Sprintf(jumpJS, 2), &ok)
+	eval(t, ctx, `window.__mock.cp._deferredPlay = undefined`, nil)
+	waitForJS(t, ctx, `window.__amtuiJumpRunning === false`, 700*time.Millisecond)
+
+	var jumps []int
+	eval(t, ctx, `window.__mock.jumps`, &jumps)
+	if len(jumps) != 1 || jumps[0] != 2 {
+		t.Fatalf("jumps=%v, want [2]", jumps)
+	}
+}
+
+func TestStateKeepsShowingTheTargetUntilItIsLoaded(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, jumpMock, nil)
+	eval(t, ctx, `window.__mock.cp._deferredPlay = undefined`, nil)
+
+	var ok bool
+	eval(t, ctx, fmt.Sprintf(jumpJS, 3), &ok)
+	waitForJS(t, ctx, `window.__mock.pos === 3`, 700*time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // position moved, item still loading
+
+	var raw string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(stateJS, &raw, awaitPromise)); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Now *jsTrack `json:"now"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Now == nil || got.Now.Title != "Track 3" {
+		t.Fatalf("now = %+v while loading, want Track 3", got.Now)
+	}
+}
+
+// MusicKit has no nowPlayingItem for about 250 ms during a direct jump; without
+// a stand-in the UI flashes "nothing playing".
+func TestStateShowsTheJumpTargetWhileNothingIsLoaded(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, `(() => {
+	  const mk = {
+	    playbackState: 4,
+	    volume: 1,
+	    nowPlayingItem: undefined,
+	    queue: { position: 0, items: [
+	      { id: 'a', attributes: { name: 'Old' } },
+	      { id: 'b', attributes: { name: 'Chosen' } },
+	    ] },
+	  };
+	  window.MusicKit = { getInstance: () => mk };
+	})()`, nil)
+
+	title := func() string {
+		var raw string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(stateJS, &raw, awaitPromise)); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		var got struct {
+			Now *jsTrack `json:"now"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Now == nil {
+			return ""
+		}
+		return got.Now.Title
 	}
 
-	var pos int
-	eval(t, ctx, `window.__mock.pos`, &pos)
-	t.Fatalf("jump remained slow with pending MusicKit promises: position=%d", pos)
+	if got := title(); got != "" {
+		t.Fatalf("idle player reports %q, want nothing", got)
+	}
+	eval(t, ctx, `window.__amtuiJumpRunning = true; window.__amtuiJumpTarget = 1`, nil)
+	if got := title(); got != "Chosen" {
+		t.Fatalf("title during jump = %q, want %q", got, "Chosen")
+	}
+}
+
+// A new queue makes the old index meaningless: the pending jump must be dropped
+// rather than applied to whatever now sits at that position.
+func TestNewQueueCancelsAPendingJump(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, jumpMock, nil)
+	eval(t, ctx, `window.MusicKit.getInstance().setQueue = () => new Promise(() => {})`, nil)
+
+	var ok bool
+	eval(t, ctx, fmt.Sprintf(jumpJS, 3), &ok)
+	eval(t, ctx, fmt.Sprintf(playItemJS, "album", jsStr("1")), &ok)
+	eval(t, ctx, `window.__mock.cp._deferredPlay = undefined`, nil)
+	waitForJS(t, ctx, `window.__amtuiJumpRunning === false`, 700*time.Millisecond)
+
+	var jumps []int
+	eval(t, ctx, `window.__mock.jumps`, &jumps)
+	if len(jumps) != 0 {
+		t.Fatalf("jumps=%v after the queue was replaced, want none", jumps)
+	}
+}
+
+// A jump that never lands must not hold up the next choice until the timeout.
+func TestNewChoiceReplacesAStuckJump(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, jumpMock, nil)
+	eval(t, ctx, `(() => {
+	  window.__mock.cp._deferredPlay = undefined;
+	  const mk = window.MusicKit.getInstance();
+	  const land = mk.changeToMediaAtIndex.bind(mk);
+	  mk.changeToMediaAtIndex = (i) => {
+	    if (i !== 3) return land(i);
+	    window.__mock.jumps.push(i);
+	    return new Promise(() => {});
+	  };
+	})()`, nil)
+
+	var ok bool
+	eval(t, ctx, fmt.Sprintf(jumpJS, 3), &ok)
+	waitForJS(t, ctx, `window.__mock.jumps.length === 1`, 700*time.Millisecond)
+	eval(t, ctx, fmt.Sprintf(jumpJS, 1), &ok)
+	waitForJS(t, ctx, `window.__mock.pos === 1 && window.__amtuiJumpRunning === false`, 1500*time.Millisecond)
 }
 
 func TestPauseLetsMusicKitPauseBeforeNativeFallback(t *testing.T) {

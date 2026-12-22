@@ -17,7 +17,7 @@ import (
 // artworkPx is the fetch size, and so the ceiling on the cover's detail: a
 // cover of N columns samples N pixels across and 2N down. The cover grows with
 // the panel, so this has to cover a tall terminal, not just a 24-column stamp.
-const artworkPx = 256
+const artworkPx = 640
 
 // artworkTimeout bounds the cover fetch; artwork is decoration, never a stall.
 const artworkTimeout = 5 * time.Second

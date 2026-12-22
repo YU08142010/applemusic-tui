@@ -54,12 +54,13 @@ type windowController interface {
 type cdpWindowController struct{}
 
 type Engine struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	cancels []context.CancelFunc
-	park    bool
-	primed  bool
-	windows windowController
+	mu       sync.Mutex
+	ctx      context.Context
+	cancels  []context.CancelFunc
+	park     bool
+	primed   bool
+	autoplay bool
+	windows  windowController
 }
 
 func profileDir() (string, error) {
@@ -71,7 +72,16 @@ func profileDir() (string, error) {
 	return d, os.MkdirAll(d, 0o755)
 }
 
-func launch(dir string, visible bool) (context.Context, []context.CancelFunc) {
+// browserMode is how the player's browser is put out of sight.
+type browserMode int
+
+const (
+	modeParked   browserMode = iota // headed window, moved off the desktop
+	modeVisible                     // on screen, to sign in or to debug
+	modeHeadless                    // no window at all
+)
+
+func launch(dir string, mode browserMode) (context.Context, []context.CancelFunc) {
 	opts := []chromedp.ExecAllocatorOption{
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
@@ -93,11 +103,18 @@ func launch(dir string, visible bool) (context.Context, []context.CancelFunc) {
 	if os.Getenv("AMTUI_DEBUG") != "" {
 		opts = append(opts, chromedp.Flag("auto-open-devtools-for-tabs", true))
 	}
-	if !visible {
-		// Headed window, not true headless — headless has no audio output and
-		// unreliable Widevine. open() reapplies the offscreen bounds via CDP.
+	switch mode {
+	case modeParked:
+		// Headed window moved out of sight, the default. open() reapplies the
+		// offscreen bounds via CDP.
 		opts = append(opts,
 			chromedp.Flag("window-position", "-32000,-32000"),
+			chromedp.Flag("window-size", "1000,700"),
+		)
+	case modeHeadless:
+		// Not chromedp.Headless: that also mutes the browser.
+		opts = append(opts,
+			chromedp.Flag("headless", "new"),
 			chromedp.Flag("window-size", "1000,700"),
 		)
 	}
@@ -112,13 +129,25 @@ func closeAll(cancels []context.CancelFunc) {
 	}
 }
 
-func open(dir string, visible bool) (context.Context, []context.CancelFunc, error) {
-	ctx, cancels := launch(dir, visible)
-	if err := chromedp.Run(ctx, chromedp.Navigate("https://music.apple.com/")); err != nil {
+// openBrowser and quitBrowser are vars so tests can follow the sign-in flow.
+var openBrowser = open
+
+// quitBrowser closes the browser and waits for it to exit, so that the session
+// it holds is written to the profile. Killing it would lose a fresh sign-in.
+var quitBrowser = func(ctx context.Context, cancels []context.CancelFunc) error {
+	defer closeAll(cancels)
+	tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return chromedp.Cancel(tctx)
+}
+
+func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, error) {
+	ctx, cancels := launch(dir, mode)
+	if err := chromedp.Run(ctx, installEnglish(), chromedp.Navigate("https://music.apple.com/")); err != nil {
 		closeAll(cancels)
 		return nil, nil, fmt.Errorf("launching browser: %w (install Google Chrome or set AMTUI_CHROME to the browser binary)", err)
 	}
-	if !visible {
+	if mode == modeParked {
 		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := newWindowController(browserPID(ctx)).parkOffscreen(tctx)
 		cancel()
@@ -276,39 +305,38 @@ const mkReady = `typeof MusicKit !== 'undefined' && !!MusicKit.getInstance()`
 const mkAuthorized = mkReady + ` && MusicKit.getInstance().isAuthorized === true`
 const mkSignedOut = mkReady + ` && MusicKit.getInstance().isAuthorized !== true`
 
-// Connect launches the mostly-offscreen browser and, if the session is
-// missing, walks the user through a visible login window. status receives
-// progress messages.
-func Connect(status func(string)) (*Engine, error) {
-	dir, err := profileDir()
-	if err != nil {
-		return nil, err
-	}
+// signIn opens the player in the wanted mode and, if the session is missing,
+// walks the user through a visible login window first.
+func signIn(dir string, mode browserMode, status func(string)) (context.Context, []context.CancelFunc, error) {
 	status("launching browser…")
-	// AMTUI_DEBUG=1 keeps the browser visible with DevTools for live poking
-	visible := os.Getenv("AMTUI_DEBUG") != ""
-	ctx, cancels, err := open(dir, visible)
+	ctx, cancels, err := openBrowser(dir, mode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	status("loading music.apple.com…")
 	if err := poll(ctx, mkReady, 90*time.Second, "music.apple.com"); err != nil {
 		closeAll(cancels)
-		return nil, err
+		return nil, nil, err
 	}
 	var authed bool
 	_ = chromedp.Run(ctx, chromedp.Evaluate(mkAuthorized, &authed))
-	if !authed {
-		closeAll(cancels)
-		status("login required — sign in to Apple Music in the browser window")
-		vctx, vcancels, err := open(dir, true)
-		if err != nil {
-			return nil, err
-		}
-		if err := poll(vctx, mkAuthorized, 5*time.Minute, "login"); err != nil {
-			closeAll(vcancels)
-			return nil, err
-		}
+	if authed {
+		return ctx, cancels, nil
+	}
+	closeAll(cancels)
+	status("login required — sign in to Apple Music in the browser window")
+	vctx, vcancels, err := openBrowser(dir, modeVisible)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := poll(vctx, mkAuthorized, 5*time.Minute, "login"); err != nil {
+		closeAll(vcancels)
+		return nil, nil, err
+	}
+	switch mode {
+	case modeVisible:
+		return vctx, vcancels, nil
+	case modeParked:
 		// Keep the browser that just authenticated. Closing it and reopening
 		// the profile races Chromium's on-disk session flush: the process is
 		// killed (SIGKILL) before it persists the MusicKit cookies, so the
@@ -317,22 +345,62 @@ func Connect(status func(string)) (*Engine, error) {
 		// hidden state.
 		status("login detected — parking browser…")
 		pctx, pcancel := context.WithTimeout(vctx, 5*time.Second)
-		err = newWindowController(browserPID(vctx)).parkOffscreen(pctx)
-		pcancel()
-		if err != nil {
+		defer pcancel()
+		if err := newWindowController(browserPID(vctx)).parkOffscreen(pctx); err != nil {
 			closeAll(vcancels)
-			return nil, fmt.Errorf("parking browser window: %w", err)
+			return nil, nil, fmt.Errorf("parking browser window: %w", err)
 		}
-		ctx, cancels = vctx, vcancels
+		return vctx, vcancels, nil
+	}
+	// Headless cannot take over a window, so this one has to quit cleanly.
+	status("login detected — restarting without a window…")
+	if err := quitBrowser(vctx, vcancels); err != nil {
+		return nil, nil, fmt.Errorf("closing the login window: %w", err)
+	}
+	ctx, cancels, err = openBrowser(dir, mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := poll(ctx, mkAuthorized, 90*time.Second, "the saved session (set headless = false under [browser] to sign in without it)"); err != nil {
+		closeAll(cancels)
+		return nil, nil, err
+	}
+	return ctx, cancels, nil
+}
+
+// Connect launches the browser out of sight and signs in if needed. status
+// receives progress messages. autoplay lets Apple append recommendations to the
+// queue; headless runs the browser without any window.
+func Connect(autoplay, headless bool, status func(string)) (*Engine, error) {
+	dir, err := profileDir()
+	if err != nil {
+		return nil, err
+	}
+	mode := modeParked
+	if headless {
+		mode = modeHeadless
+	}
+	// AMTUI_DEBUG=1 keeps the browser visible with DevTools for live poking
+	if os.Getenv("AMTUI_DEBUG") != "" {
+		mode = modeVisible
+	}
+	ctx, cancels, err := signIn(dir, mode, status)
+	if err != nil {
+		return nil, err
+	}
+	if err := matchStorefront(ctx); err != nil {
+		closeAll(cancels)
+		return nil, err
 	}
 	var ok bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(autoplayJS, &ok))
+	_ = chromedp.Run(ctx, chromedp.Evaluate(autoplayScript(autoplay), &ok))
 	status("connected")
 	return &Engine{
-		ctx:     ctx,
-		cancels: cancels,
-		park:    !visible,
-		windows: newWindowController(browserPID(ctx)),
+		ctx:      ctx,
+		cancels:  cancels,
+		park:     mode == modeParked,
+		autoplay: autoplay,
+		windows:  newWindowController(browserPID(ctx)),
 	}, nil
 }
 
@@ -597,8 +665,11 @@ func (e *Engine) Reload() error {
 	if err := poll(e.ctx, mkReady, 60*time.Second, "reload"); err != nil {
 		return err
 	}
+	if err := matchStorefront(e.ctx); err != nil {
+		return err
+	}
 	var ok bool
-	_ = chromedp.Run(e.ctx, chromedp.Evaluate(autoplayJS, &ok))
+	_ = chromedp.Run(e.ctx, chromedp.Evaluate(autoplayScript(e.autoplay), &ok))
 	return nil
 }
 

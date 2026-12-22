@@ -32,7 +32,20 @@ wave  = true   # progress bar drawn as the played waveform
 # api_key    = ""
 # api_secret = ""
 
+[browser]
+# true runs Chrome with no window at all. A window still opens when you have to
+# sign in.
+headless = false
+
+[playback]
+# true lets Apple Music append recommended tracks when the queue runs out (the
+# web player's autoplay). Off by default: a playlist plays only its own tracks.
+autoplay = false
+
 [artwork]
 enabled = true
+# Real images on terminals with sixel support (foot, for one). false keeps the
+# half-block mosaic.
+sixel = true
 # Hide the cover when fewer than this many columns would be left for lyrics.
 min_lyrics_width = 30

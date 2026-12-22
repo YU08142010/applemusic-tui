@@ -1,5 +1,7 @@
 package engine
 
+import "fmt"
+
 // MusicKit JS snippets evaluated in the music.apple.com page context.
 // Action snippets end with `return true` so Evaluate always has a value.
 
@@ -62,6 +64,12 @@ const stateJS = `(async () => {
     audio &&
     audio.readyState === 0
   );
+  // A direct jump leaves nowPlayingItem empty for a moment; show where it is
+  // headed instead of "nothing playing".
+  const jumping = window.__amtuiJumpRunning &&
+    (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
+  const now = mk.nowPlayingItem ||
+    (jumping && q && q.items[window.__amtuiJumpTarget]);
   return JSON.stringify({
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
@@ -76,7 +84,7 @@ const stateJS = `(async () => {
     volume: Math.round((mk.volume || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1,
     repeat: mk.repeatMode || 0,
-    now: mk.nowPlayingItem ? fmt(mk.nowPlayingItem) : null,
+    now: now ? fmt(now) : null,
     queuePos: q ? q.position : -1,
     queue: q ? q.items.slice(0, 200).map(fmt) : [],
   });
@@ -189,12 +197,17 @@ const playPauseJS = `(() => {
   return true;
 })()`
 
-// autoplayJS turns on Apple Music's infinity autoplay: when the queue runs
-// out, MusicKit keeps appending similar tracks (like the web player's ∞).
+// autoplayJS applies the infinity autoplay setting: when on, MusicKit appends
+// recommended tracks behind the queue (the web player's ∞). It is written even
+// when off, because MusicKit keeps the last value it was given. playItemJS
+// reapplies it before every new queue.
 const autoplayJS = `(() => {
-  try { MusicKit.getInstance().autoplayEnabled = true; } catch (e) {}
+  window.__amtuiAutoplay = %t;
+  try { MusicKit.getInstance().autoplayEnabled = window.__amtuiAutoplay; } catch (e) {}
   return true;
 })()`
+
+func autoplayScript(on bool) string { return fmt.Sprintf(autoplayJS, on) }
 
 const nextJS = `(() => {
   ` + trapJS + `
@@ -283,9 +296,11 @@ const repeatJS = `(() => {
   return true;
 })()`
 
-// Jump by walking the already-resolved queue. A skip changes queue.position in
-// ~50 ms but its Promise may never settle, so observe position directly.
-// Repeated Enter updates one pending target instead of spawning races.
+// Jump straight to the chosen index: walking there one skip at a time plays a
+// slice of every track on the way. The Promise may never settle, so observe the
+// player instead. Repeated Enter updates one pending target instead of spawning
+// races, and a jump is dropped once playItemJS has replaced the queue its index
+// refers to.
 const jumpJS = `(() => {
   ` + trapJS + playerWaitJS + `
   const mk = MusicKit.getInstance();
@@ -294,35 +309,45 @@ const jumpJS = `(() => {
   const i = %d;
   if (i < 0 || i >= q.items.length) return true;
   window.__amtuiJumpTarget = i;
+  window.__amtuiJumpQueue = window.__amtuiPlayGeneration | 0;
   if (window.__amtuiJumpRunning) return true;
   window.__amtuiJumpRunning = true;
+  const replaced = () =>
+    (window.__amtuiPlayGeneration | 0) !== window.__amtuiJumpQueue;
   const jump = async () => {
     try {
-      await waitForColdStart(mk);
-      let guard = 0;
-      while (guard++ < 200) {
+      let done = -1;
+      while (true) {
+        await waitForColdStart(mk);
         const target = window.__amtuiJumpTarget | 0;
+        if (replaced() || target === done) return;
         const queue = mk.queue;
         if (!queue || target < 0 || target >= queue.items.length) {
           throw new Error('jump target left the queue');
         }
-        const before = queue.position | 0;
-        if (before === target) return;
-        try {
-          const pending = before < target
-            ? mk.skipToNextItem()
-            : mk.skipToPreviousItem();
-          trap('jump step')(pending);
-        } catch (e) {
-          throw e;
+        if ((queue.position | 0) !== target) {
+          let failed = false;
+          const pending = mk.changeToMediaAtIndex(target);
+          if (pending && pending.catch) {
+            pending.catch((e) => {
+              failed = true;
+              window.__amtuiErr = 'jump: ' + ((e && e.message) || e);
+            });
+          }
+          // The position moves first and the item loads a moment later. A new
+          // choice ends the wait once this one has landed, or after a grace
+          // period if it never does.
+          const started = Date.now();
+          await waitFor(() => {
+            const moved = window.__amtuiJumpTarget !== target;
+            const landed = !!mk.queue && (mk.queue.position | 0) === target;
+            return failed || replaced() ||
+              (landed && (!!mk.nowPlayingItem || moved)) ||
+              (moved && Date.now() - started > 1000);
+          }, 10000, 'chosen track');
         }
-        await waitFor(
-          () => !!mk.queue && (mk.queue.position | 0) !== before,
-          3000,
-          'queue position'
-        );
+        done = target;
       }
-      throw new Error('jump exceeded queue length');
     } finally {
       window.__amtuiJumpRunning = false;
     }
@@ -340,6 +365,7 @@ const playItemJS = `(() => {
       window.__amtuiErr = 'setQueue: ' + ((e && e.message) || e);
     }
   };
+  try { mk.autoplayEnabled = window.__amtuiAutoplay === true; } catch (e) {}
   try {
     const setQueuePending = mk.setQueue({ %s: %s, startPlaying: true });
     if (setQueuePending && setQueuePending.catch) {
@@ -348,7 +374,6 @@ const playItemJS = `(() => {
   } catch (e) {
     reportSetQueueError(e);
   }
-  try { mk.autoplayEnabled = true; } catch (e) {}
   const watchdog = async () => {
     const superseded = () => window.__amtuiPlayGeneration !== generation;
     const reportRecoveryError = (e) => {

@@ -142,6 +142,7 @@ type model struct {
 	art      image.Image
 	artFor   string    // track ID the image belongs to
 	artCache *artCache // decoded covers, shared across tracks
+	gfx      *graphics // sixel drawing; nil keeps the half-block artwork
 
 	// real spectrum; falls back to fake animation
 	vizService  *visualizer.Service
@@ -281,23 +282,29 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.badPolls = 0
 	m.st = engine.State{}
 	m.phase, m.status = phaseBoot, status
-	return m, reconnectCmd(eng, m.statusCh)
+	return m, m.reconnectCmd(eng)
 }
 
 // The old browser must be gone before the new one starts: both use the same
 // profile directory, and Chrome holds a lock on it.
-func reconnectCmd(eng *engine.Engine, ch chan string) tea.Cmd {
+func (m model) reconnectCmd(eng *engine.Engine) tea.Cmd {
+	connect := m.connectCmd()
 	return func() tea.Msg {
 		if eng != nil {
 			eng.Close()
 		}
-		return connectCmd(ch)()
+		return connect()
 	}
 }
 
-func connectCmd(ch chan string) tea.Cmd {
+// engineConnect is a var so tests can see what a connect is asked for.
+var engineConnect = engine.Connect
+
+func (m model) connectCmd() tea.Cmd {
+	ch, autoplay := m.statusCh, configBool(m.cfg, "playback.autoplay", false)
+	headless := configBool(m.cfg, "browser.headless", false)
 	return func() tea.Msg {
-		eng, err := engine.Connect(func(s string) { ch <- s })
+		eng, err := engineConnect(autoplay, headless, func(s string) { ch <- s })
 		if err != nil {
 			return failMsg{err}
 		}
@@ -363,11 +370,34 @@ func doCmd(f func() error) tea.Cmd {
 	}
 }
 
-func fetchLyricsCmd(id, artist, title string, dur time.Duration) tea.Cmd {
+// lyricsSource is the signed-in player, which can read Apple's own lyrics.
+type lyricsSource interface {
+	LyricsTTML(id string) (string, error)
+}
+
+// appleTTML and lrclibLyrics are vars so tests can see which one is asked.
+var (
+	appleTTML = func(src lyricsSource, id string) (string, error) {
+		if src == nil {
+			return "", nil
+		}
+		return src.LyricsTTML(id)
+	}
+	lrclibLyrics = lyrics.Fetch
+)
+
+// fetchLyricsCmd takes Apple Music's lyrics, and only asks LRCLIB, which learns
+// what is being played, when Apple has none.
+func fetchLyricsCmd(src lyricsSource, id, artist, title string, dur time.Duration) tea.Cmd {
 	return func() tea.Msg {
+		if ttml, err := appleTTML(src, id); err == nil {
+			if ly := lyrics.ParseTTML(ttml); len(ly.Lines) > 0 {
+				return lyricsMsg{id: id, ly: ly}
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		ly, err := lyrics.Fetch(ctx, artist, title, dur)
+		ly, err := lrclibLyrics(ctx, artist, title, dur)
 		if err != nil {
 			ly = lyrics.Lyrics{} // network miss = just "no lyrics", not an error banner
 		}
@@ -389,7 +419,7 @@ func fetchArtworkCmd(id, template string) tea.Cmd {
 
 // tileArtPx is smaller than the lyrics cover: grid tiles are a dozen cells wide,
 // and ten of them download at once.
-const tileArtPx = 128
+const tileArtPx = 256
 
 func fetchTileArtCmd(id, template string) tea.Cmd {
 	return func() tea.Msg {
@@ -408,25 +438,32 @@ func fetchTileArtCmd(id, template string) tea.Cmd {
 func (m model) fetchTileArtCmds() []tea.Cmd {
 	var cmds []tea.Cmd
 	for _, tr := range m.recent {
-		if tr.Art == "" {
-			continue
-		}
 		if _, done := m.tileArt[tr.ID]; done {
 			continue
 		}
-		cmds = append(cmds, fetchTileArtCmd(tr.ID, tr.Art))
+		switch {
+		case tr.Art != "":
+			cmds = append(cmds, fetchTileArtCmd(tr.ID, tr.Art))
+		case tr.Kind == "playlist":
+			cmds = append(cmds, func() tea.Msg {
+				return tileArtMsg{id: tr.ID, img: letterCover(tr.Title, tileArtPx)}
+			})
+		}
 	}
 	return cmds
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tick(), connectCmd(m.statusCh), listenStatus(m.statusCh))
+	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		if m.gfx != nil {
+			m.gfx.cellW, m.gfx.cellH = cellPixels() // a font change resizes too
+		}
 		if m.focus == focusRecent && !m.recentVisible() {
 			m.focus = focusPlayer // the grid just shrank out of the layout
 		}
@@ -610,7 +647,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if id := m.st.Now.ID; id != "" && id != m.lyFor {
 				m.lyFor, m.lyBusy, m.ly = id, true, lyrics.Lyrics{}
-				cmd = fetchLyricsCmd(id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
+				var src lyricsSource
+				if m.eng != nil { // a nil *Engine must stay a nil interface
+					src = m.eng
+				}
+				cmd = fetchLyricsCmd(src, id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
 			}
 			if id := m.st.Now.ID; id != "" && id != m.artFor {
 				m.wv.reset()
@@ -1050,7 +1091,7 @@ func (m model) recentPanel(w, h int) string {
 		tr := m.recent[i]
 		cover := placeholderTile(artCols, artRows)
 		if img := m.tileArt[tr.ID]; img != nil {
-			cover = renderArtwork(img, artCols, artRows)
+			cover = m.cover(img, artCols, artRows)
 		}
 		for r := 0; r < artRows; r++ {
 			line := ""
@@ -1301,7 +1342,7 @@ func (m model) lyricsPanel(w, h int) string {
 	if artCols == 0 {
 		return text
 	}
-	cover := renderArtwork(m.art, artCols, artRows)
+	cover := m.cover(m.art, artCols, artRows)
 	lines := strings.Split(text, "\n")
 	top := (rows - artRows) / 2
 	var b strings.Builder
@@ -1512,7 +1553,8 @@ func (m model) progressBar(barW, filled int) string {
 }
 
 func (m model) bootView() string {
-	logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render("amtui")
+	// The subtitle, the status and the gaps around them need the other rows.
+	logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render(strings.Join(banner(m.w-4, m.h-8), "\n"))
 	sub := lipgloss.NewStyle().Foreground(fgFaint).Render("apple music in your terminal")
 	var line string
 	if m.phase == phaseFail {
@@ -1530,7 +1572,23 @@ func (m model) bootView() string {
 		logo+"\n"+sub+"\n\n"+line)
 }
 
+// cover draws artwork as real pixels where the terminal can, else half blocks.
+func (m model) cover(img image.Image, cols, rows int) []string {
+	if m.gfx.ready() {
+		return m.gfx.place(img, cols, rows)
+	}
+	return renderArtwork(img, cols, rows)
+}
+
 func (m model) View() string {
+	if m.gfx == nil {
+		return m.view()
+	}
+	m.gfx.reset()
+	return m.gfx.paint(m.view())
+}
+
+func (m model) view() string {
 	if m.w < 70 || m.h < 22 {
 		return "\n  terminal too small — need at least 70×22\n"
 	}
@@ -1559,6 +1617,11 @@ func (m model) View() string {
 	if m.eqOpen {
 		vizTitle = eqTitle(m.eqGains, m.eqSel)
 		vizBody = eqPanel(lay.vw, lay.vh-2, m.eqGains, m.eqSel)
+	} else if m.st.Now.ID == "" {
+		// Nothing loaded: the logo stands where the visualizer will be.
+		rows := lay.vh - 3
+		logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render(strings.Join(banner(lay.vw-2, rows), "\n"))
+		vizTitle, vizBody = m.visualizerTitle(), lipgloss.Place(lay.vw, rows, lipgloss.Center, lipgloss.Center, logo)
 	} else {
 		vizTitle, vizBody = m.visualizerTitle(), m.vizPanel(lay.vw, lay.vh-2)
 	}
@@ -1600,12 +1663,19 @@ func main() {
 	m.eqGains = loadEQGains()
 	m.scrobbler = newScrobbler(m.cfg)
 	m.artCache = newArtCache(8)
+	if configBool(m.cfg, "artwork.sixel", true) && terminalHasSixel() {
+		m.gfx = &graphics{}
+	}
 	t := themeFromConfig(m.cfg, loadThemeName())
 	m.themeName = t.name
 	applyTheme(t)
 	// Cell motion rather than all motion: the app only reacts to clicks and the
 	// wheel, and all-motion floods the loop with a message per pointer move.
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion()}
+	if m.gfx != nil {
+		opts = append(opts, tea.WithOutput(syncOutput{os.Stdout}))
+	}
+	p := tea.NewProgram(m, opts...)
 	if _, err := p.Run(); err != nil {
 		log.Fatal(err)
 	}

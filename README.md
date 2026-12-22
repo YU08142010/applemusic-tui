@@ -24,7 +24,7 @@ player through MusicKit instead:
   straight from MusicKit — no desktop app in the loop.
 - **A real spectrum visualizer.** Actual system-audio PCM through an FFT, not a
   decorative animation.
-- **Synced lyrics** from LRCLIB, with the album cover rendered next to them.
+- **Synced lyrics** from Apple Music (LRCLIB as a fallback), with the album cover rendered next to them.
 - **Your credentials stay out of the terminal.** You sign in inside a real
   browser window, so 2FA and captcha just work.
 
@@ -34,7 +34,8 @@ player through MusicKit instead:
   recently played, straight from MusicKit.
 - **Queue** — jump to any track, append to queue, play next.
 - **Recently played** — a cover grid under the queue: your last ten albums,
-  playlists and singles as half-block artwork, arrow keys to pick, `↵` to play.
+  playlists and singles as cover art, arrow keys to pick, `↵` to play. A
+  playlist without artwork gets its initial on a coloured tile.
 - **Live visualizer** — what is actually playing: system-audio PCM through a
   4096-sample Hann-window FFT into 32 bands (denser at low frequencies), 30 fps.
   PipeWire/PulseAudio monitor. Falls
@@ -42,8 +43,9 @@ player through MusicKit instead:
   unavailable. Three looks, cycled with `v`: Winamp-style **bars**, a spinning
   **torus** whose tube corrugates with the spectrum, and a wireframe **sphere**
   that turns slowly and pumps with the bass.
-- **Synced lyrics** — timestamped lines from [LRCLIB](https://lrclib.net),
-  no API keys, with the album cover rendered beside them in half-block color.
+- **Synced lyrics** — timestamped lines from Apple Music, with
+  [LRCLIB](https://lrclib.net) as a fallback (no API keys) and the album cover
+  beside them: a real image on sixel terminals, half blocks elsewhere.
 - **Last.fm scrobbling** — optional, off until you set it up. Counts time
   actually listened, so seeking to the end does not scrobble a track.
 - **MPRIS** — media keys, panel widgets, lock screens and `playerctl`
@@ -225,6 +227,34 @@ Tracks scrobble after half their length or four minutes, whichever comes first,
 and never below 30 seconds — Last.fm's own rules. The clock counts time actually
 listened rather than the playback position, so dragging the progress bar to the
 end does not count as a play.
+
+## Album art
+
+On a terminal with sixel support, such as foot, covers are drawn as real
+images. Elsewhere they are half-block characters. To force the latter, set
+`sixel = false` under `[artwork]` in the config.
+
+## Headless browser
+
+By default the player's Chrome window is moved out of sight. To run it with no
+window at all, set `headless = true` under `[browser]` in the config. A window
+still opens when you have to sign in.
+
+## Lyrics
+
+Lyrics come from Apple Music. Only when it has none is the artist and title sent
+to [LRCLIB](https://lrclib.net).
+
+## Autoplay
+
+A playlist or album plays only its own tracks. To have Apple Music keep going
+with recommended tracks once the queue runs out, add this to
+`~/.config/amtui/config.toml` and restart:
+
+```toml
+[playback]
+autoplay = true
+```
 
 ## Themes
 
