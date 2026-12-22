@@ -26,10 +26,8 @@ Options:
   --no-path     Do not modify the shell PATH configuration
   -h, --help    Show this help
 
-Installed commands:
+Installed command:
   amtui
-  applemusic
-  applemusic-tui
 EOF
 }
 
@@ -224,13 +222,6 @@ preflight_destinations() {
 	if [ -e "$main_destination" ] && [ ! -f "$main_destination" ]; then
 		die "$main_destination already exists and is not a regular file"
 	fi
-
-	for alias in applemusic applemusic-tui; do
-		destination=$PREFIX/$alias
-		if [ -e "$destination" ] && [ ! -L "$destination" ]; then
-			die "$destination already exists and is not a symlink"
-		fi
-	done
 }
 
 quote_shell_word() {
@@ -467,10 +458,6 @@ preflight_destinations
 mv -f "$INSTALL_TEMP" "$PREFIX/$PROGRAM" ||
 	die "cannot atomically install $PROGRAM"
 INSTALL_TEMP=
-ln -sfn "$PROGRAM" "$PREFIX/applemusic" ||
-	die "cannot install applemusic alias"
-ln -sfn "$PROGRAM" "$PREFIX/applemusic-tui" ||
-	die "cannot install applemusic-tui alias"
 
 if [ -n "$CONFIG_FILE_1" ]; then
 	update_path_config "$CONFIG_FILE_1" "$CONFIG_BLOCK_1"
@@ -481,8 +468,6 @@ fi
 
 printf '\nInstalled:\n'
 printf '  %s\n' "$PREFIX/amtui"
-printf '  %s\n' "$PREFIX/applemusic"
-printf '  %s\n' "$PREFIX/applemusic-tui"
 
 if [ -n "$CONFIG_FILE_1" ]; then
 	printf '\nPATH updated in:\n'

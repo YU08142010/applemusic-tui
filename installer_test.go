@@ -23,7 +23,7 @@ type installerTestEnv struct {
 	env     []string
 }
 
-func TestInstallScriptInstallsAliasesAndConfiguresShellPath(t *testing.T) {
+func TestInstallScriptInstallsAndConfiguresShellPath(t *testing.T) {
 	tests := []struct {
 		name       string
 		shell      string
@@ -232,8 +232,7 @@ func TestInstallScriptPreflightsEveryDestinationConflict(t *testing.T) {
 		symlink  bool
 	}{
 		{name: "main binary symlink", conflict: "amtui", symlink: true},
-		{name: "applemusic regular file", conflict: "applemusic"},
-		{name: "applemusic-tui regular file", conflict: "applemusic-tui"},
+		{name: "main binary directory", conflict: "amtui"},
 	}
 
 	for _, tt := range tests {
@@ -252,7 +251,7 @@ func TestInstallScriptPreflightsEveryDestinationConflict(t *testing.T) {
 				if err := os.Symlink(victim, conflictPath); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := os.WriteFile(conflictPath, []byte("keep"), 0o644); err != nil {
+			} else if err := os.Mkdir(conflictPath, 0o755); err != nil {
 				t.Fatal(err)
 			}
 
@@ -266,22 +265,10 @@ func TestInstallScriptPreflightsEveryDestinationConflict(t *testing.T) {
 			if strings.Contains(readFileIfExists(t, testEnv.goLog), "build") {
 				t.Fatalf("build ran before conflict preflight:\n%s", readFileIfExists(t, testEnv.goLog))
 			}
-
-			for _, name := range []string{"amtui", "applemusic", "applemusic-tui"} {
-				path := filepath.Join(prefix, name)
-				if name == tt.conflict {
-					continue
-				}
-				if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
-					t.Fatalf("conflict left partial destination %s: %v", path, statErr)
-				}
-			}
 			if tt.symlink {
 				if _, readlinkErr := os.Readlink(conflictPath); readlinkErr != nil {
 					t.Fatalf("main conflict symlink was replaced: %v", readlinkErr)
 				}
-			} else if got := mustReadFile(t, conflictPath); string(got) != "keep" {
-				t.Fatalf("alias conflict changed: %q", got)
 			}
 		})
 	}
@@ -309,37 +296,28 @@ func TestInstallScriptPreflightsInvalidPrefixBeforeBuild(t *testing.T) {
 	}
 }
 
-func TestInstallScriptReplacesAliasSymlinkWithoutFollowingDirectory(t *testing.T) {
+// The installer no longer owns these names, so whatever is there stays.
+func TestInstallScriptLeavesOtherCommandsAlone(t *testing.T) {
 	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
 	prefix := filepath.Join(testEnv.root, "prefix")
-	aliasTargetDir := filepath.Join(testEnv.root, "must-stay-empty")
-	for _, dir := range []string{prefix, aliasTargetDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(prefix, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"applemusic", "applemusic-tui"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(prefix, name), []byte("keep"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-	}
-	aliasPath := filepath.Join(prefix, "applemusic")
-	if err := os.Symlink(aliasTargetDir, aliasPath); err != nil {
-		t.Fatal(err)
 	}
 
 	output, err := testEnv.run("--prefix", prefix, "--no-path")
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\n%s", err, output)
 	}
-	target, err := os.Readlink(aliasPath)
-	if err != nil {
-		t.Fatalf("applemusic alias was not preserved as a symlink: %v", err)
-	}
-	if target != "amtui" {
-		t.Fatalf("applemusic -> %q, want amtui", target)
-	}
-	entries, err := os.ReadDir(aliasTargetDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("installer followed alias symlink into target directory: %v", entries)
+	for _, name := range names {
+		if got := mustReadFile(t, filepath.Join(prefix, name)); string(got) != "keep" {
+			t.Fatalf("%s changed to %q", name, got)
+		}
 	}
 }
 
@@ -687,13 +665,13 @@ func assertInstalledCommands(t *testing.T, installDir string) {
 	if info.Mode()&0o111 == 0 {
 		t.Fatalf("installed binary mode = %v, want executable", info.Mode())
 	}
-	for _, alias := range []string{"applemusic", "applemusic-tui"} {
-		target, err := os.Readlink(filepath.Join(installDir, alias))
-		if err != nil {
-			t.Fatalf("%s alias: %v", alias, err)
-		}
-		if target != "amtui" {
-			t.Fatalf("%s -> %q, want amtui", alias, target)
+	entries, err := os.ReadDir(installDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "amtui" {
+			t.Fatalf("installer created %s besides amtui", entry.Name())
 		}
 	}
 }

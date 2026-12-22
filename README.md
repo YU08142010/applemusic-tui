@@ -104,9 +104,8 @@ cd applemusic-tui
 ./install.sh
 ```
 
-The script builds from source and installs `amtui` (plus `applemusic` and
-`applemusic-tui` aliases) into `~/.local/bin`, adding it to PATH for
-zsh / bash / fish. `--prefix DIR` installs elsewhere, `--no-path` leaves your
+The script builds from source and installs `amtui` into `~/.local/bin`, adding
+it to PATH for zsh / bash / fish. `--prefix DIR` installs elsewhere, `--no-path` leaves your
 shell config alone. If Chrome is missing, the installer offers to install it
 (the official `.deb` or the AUR).
 
