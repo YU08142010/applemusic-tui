@@ -19,8 +19,8 @@ player through MusicKit:
 
 - **The full catalog, in the terminal.** Search songs, albums and playlists
   straight from MusicKit — no desktop app in the loop.
-- **A real spectrum visualizer.** Actual system-audio PCM through an FFT, not a
-  decorative animation.
+- **A real spectrum visualizer.** Actual PCM of what amtui is playing through an
+  FFT, not a decorative animation.
 - **Synced lyrics** from Apple Music (LRCLIB as a fallback), with the album cover rendered next to them.
 - **Your credentials stay out of the terminal.** You sign in inside a real
   browser window, so 2FA and captcha just work.
@@ -33,7 +33,8 @@ player through MusicKit:
 - **Recently played** — a cover grid under the queue: your last ten albums,
   playlists and singles as cover art, arrow keys to pick, `↵` to play. A
   playlist without artwork gets its initial on a coloured tile.
-- **Live visualizer** — what is actually playing: system-audio PCM through a
+- **Live visualizer** — what is actually playing: the PCM of amtui's own
+  browser, without the sound of other applications, through a
   4096-sample Hann-window FFT into 32 bands (denser at low frequencies), 30 fps.
   PipeWire/PulseAudio monitor. Falls
   back to a clearly labeled simulated animation when live capture is
@@ -159,6 +160,9 @@ scroll the wheel over the queue or the cover grid to move the selection.
 | `Esc` | Close search |
 
 ## Visualizer
+
+It listens to amtui's own browser only, ahead of the system volume, so other
+applications do not move it and neither does turning the volume down.
 
 Press `v` to cycle three shapes; the choice is remembered in
 `~/.config/amtui/vizmode`.
