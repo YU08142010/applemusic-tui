@@ -5,19 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
-
-// requireUnixShell skips install.sh tests on Windows: the script is run via
-// "sh" and leans on symlinks and POSIX permission bits that don't exist there.
-func requireUnixShell(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("install.sh is a POSIX shell script; not run on Windows")
-	}
-}
 
 const (
 	startMarker = "# >>> amtui installer >>>"
@@ -65,7 +55,7 @@ func TestInstallScriptInstallsAliasesAndConfiguresShellPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			testEnv := newInstallerTestEnv(t, tt.shell, "Darwin")
+			testEnv := newInstallerTestEnv(t, tt.shell, "Linux")
 			for range 2 {
 				output, err := testEnv.run()
 				if err != nil {
@@ -88,7 +78,7 @@ func TestInstallScriptInstallsAliasesAndConfiguresShellPath(t *testing.T) {
 }
 
 func TestInstallScriptConfiguresBashInteractiveAndLoginShells(t *testing.T) {
-	testEnv := newInstallerTestEnv(t, "/bin/bash", "Darwin")
+	testEnv := newInstallerTestEnv(t, "/bin/bash", "Linux")
 	for range 2 {
 		output, err := testEnv.run()
 		if err != nil {
@@ -175,7 +165,7 @@ func TestInstallScriptUsesExistingProfileForBashLogin(t *testing.T) {
 }
 
 func TestInstallScriptPreservesSymlinkedShellConfig(t *testing.T) {
-	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Darwin")
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
 	targetDir := filepath.Join(testEnv.home, "shell config")
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -210,7 +200,7 @@ func TestInstallScriptPreservesSymlinkedShellConfig(t *testing.T) {
 }
 
 func TestInstallScriptRejectsUnterminatedManagedBlockWithoutChanges(t *testing.T) {
-	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Darwin")
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
 	configPath := filepath.Join(testEnv.home, ".zshrc")
 	original := []byte("# keep this byte-for-byte\n" + startMarker + "\nexport BROKEN=1")
 	if err := os.WriteFile(configPath, original, 0o640); err != nil {
@@ -432,7 +422,6 @@ func TestInstallScriptUsesZDOTDIRAndPrintsSafeSourceInstruction(t *testing.T) {
 }
 
 func TestInstallScriptHelpWorksWithoutHome(t *testing.T) {
-	requireUnixShell(t)
 	cmd := exec.Command("sh", "./install.sh", "--help")
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C", "LC_ALL=C"}
 	output, err := cmd.CombinedOutput()
@@ -444,40 +433,25 @@ func TestInstallScriptHelpWorksWithoutHome(t *testing.T) {
 	}
 }
 
-func TestInstallScriptSetsPlatformBuildEnvironment(t *testing.T) {
-	tests := []struct {
-		osName string
-		cgo    string
-		macOS  string
-		cache  bool
-	}{
-		{osName: "Darwin", cgo: "1", macOS: "14.2", cache: true},
-		{osName: "Linux", cgo: "0"},
+func TestInstallScriptBuildsStaticLinuxBinary(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+	prefix := filepath.Join(testEnv.root, "prefix")
+	output, err := testEnv.run("--prefix", prefix, "--no-path")
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, output)
 	}
+	log := readFileIfExists(t, testEnv.goLog)
+	if !strings.Contains(log, "CGO_ENABLED=0\n") {
+		t.Fatalf("build has wrong CGO environment:\n%s", log)
+	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.osName, func(t *testing.T) {
-			testEnv := newInstallerTestEnv(t, "/bin/zsh", tt.osName)
-			prefix := filepath.Join(testEnv.root, "prefix")
-			output, err := testEnv.run("--prefix", prefix, "--no-path")
-			if err != nil {
-				t.Fatalf("install.sh failed: %v\n%s", err, output)
-			}
-			log := readFileIfExists(t, testEnv.goLog)
-			if !strings.Contains(log, "CGO_ENABLED="+tt.cgo+"\n") {
-				t.Fatalf("%s build has wrong CGO environment:\n%s", tt.osName, log)
-			}
-			if !strings.Contains(log, "MACOSX_DEPLOYMENT_TARGET="+tt.macOS+"\n") {
-				t.Fatalf("%s build has wrong deployment target:\n%s", tt.osName, log)
-			}
-			cache := logValue(log, "GOCACHE")
-			if tt.cache && cache == "" {
-				t.Fatalf("Darwin build did not isolate GOCACHE:\n%s", log)
-			}
-			if !tt.cache && cache != "" {
-				t.Fatalf("Linux build unexpectedly set GOCACHE=%q", cache)
-			}
-		})
+func TestInstallScriptRejectsOtherSystems(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Darwin")
+	prefix := filepath.Join(testEnv.root, "prefix")
+	output, err := testEnv.run("--prefix", prefix, "--no-path")
+	if err == nil || !strings.Contains(string(output), "unsupported operating system: Darwin") {
+		t.Fatalf("Darwin was not rejected: %v\n%s", err, output)
 	}
 }
 
@@ -601,7 +575,6 @@ func TestInstallScriptSupportsCustomPrefixWithoutPathMutation(t *testing.T) {
 
 func newInstallerTestEnv(t *testing.T, shell, osName string) *installerTestEnv {
 	t.Helper()
-	requireUnixShell(t)
 	root := t.TempDir()
 	testEnv := &installerTestEnv{
 		root:    root,
@@ -620,7 +593,6 @@ func newInstallerTestEnv(t *testing.T, shell, osName string) *installerTestEnv {
 set -eu
 printf '%s\n' "${FAKE_UNAME:?}"
 `)
-	writeExecutable(t, filepath.Join(testEnv.fakeBin, "clang"), "#!/bin/sh\nexit 0\n")
 	testEnv.env = []string{
 		"HOME=" + testEnv.home,
 		"SHELL=" + shell,
@@ -665,8 +637,8 @@ case "${1-}" in
     printf '%s\n' "${FAKE_DEFAULT_GOMODCACHE-}"
     ;;
   build)
-    printf 'build\nCGO_ENABLED=%s\nMACOSX_DEPLOYMENT_TARGET=%s\nGOCACHE=%s\nGOMODCACHE=%s\n' \
-      "${CGO_ENABLED-}" "${MACOSX_DEPLOYMENT_TARGET-}" "${GOCACHE-}" "${GOMODCACHE-}" \
+    printf 'build\nCGO_ENABLED=%s\nGOCACHE=%s\nGOMODCACHE=%s\n' \
+      "${CGO_ENABLED-}" "${GOCACHE-}" "${GOMODCACHE-}" \
       >> "$FAKE_GO_LOG"
     shift
     out=

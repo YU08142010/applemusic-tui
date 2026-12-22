@@ -15,7 +15,7 @@ func TestBootFailStatusIsNotClippedAtTerminalWidth(t *testing.T) {
 		w:      80,
 		h:      24,
 		phase:  phaseFail,
-		status: `launching browser: exec: "google-chrome": executable file not found in %PATH% (install Google Chrome — or Microsoft Edge on Windows — or set AMTUI_CHROME to the browser binary)`,
+		status: `launching browser: exec: "google-chrome": executable file not found in $PATH (install Google Chrome or set AMTUI_CHROME to the browser binary)`,
 	}
 
 	rendered := ansi.Strip(m.View())

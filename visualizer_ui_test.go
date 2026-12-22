@@ -28,9 +28,9 @@ func TestVisualizerTitleReflectsCaptureState(t *testing.T) {
 			want: "VISUALIZER · STARTING",
 		},
 		{
-			name: "live CoreAudio",
-			m:    model{vizLive: true, vizSource: "COREAUDIO"},
-			want: "VISUALIZER · LIVE · COREAUDIO",
+			name: "live PipeWire",
+			m:    model{vizLive: true, vizSource: "PIPEWIRE"},
+			want: "VISUALIZER · LIVE · PIPEWIRE",
 		},
 		{
 			name: "live PipeWire",
@@ -59,7 +59,7 @@ func TestViewRendersVisualizerStateLabel(t *testing.T) {
 		h:          30,
 		phase:      phaseReady,
 		vizLive:    true,
-		vizSource:  "COREAUDIO",
+		vizSource:  "PIPEWIRE",
 		vizOpening: false,
 	}
 
@@ -241,7 +241,7 @@ func TestVisualizerOpenMessageCarriesSourceName(t *testing.T) {
 
 func TestVisualizerOpenedMarksSilentCaptureLiveImmediately(t *testing.T) {
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, _ []float32) (int, error) {
 			<-ctx.Done()
@@ -255,7 +255,7 @@ func TestVisualizerOpenedMarksSilentCaptureLiveImmediately(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close() })
 
 	next, _ := (model{phase: phaseReady, vizOpening: true}).Update(
-		visualizerOpenedMsg{service: service, source: "COREAUDIO"},
+		visualizerOpenedMsg{service: service, source: "PIPEWIRE"},
 	)
 	got := next.(model)
 
@@ -265,10 +265,10 @@ func TestVisualizerOpenedMarksSilentCaptureLiveImmediately(t *testing.T) {
 	if got.vizOpening {
 		t.Fatal("successful backend open should end starting state")
 	}
-	if !got.vizLive || got.vizSource != "COREAUDIO" {
+	if !got.vizLive || got.vizSource != "PIPEWIRE" {
 		t.Fatalf("silent capture live=%v source=%q", got.vizLive, got.vizSource)
 	}
-	if title := got.visualizerTitle(); title != "VISUALIZER · LIVE · COREAUDIO" {
+	if title := got.visualizerTitle(); title != "VISUALIZER · LIVE · PIPEWIRE" {
 		t.Fatalf("visualizerTitle() = %q", title)
 	}
 	if _, ok := service.Latest(); ok {
@@ -278,7 +278,7 @@ func TestVisualizerOpenedMarksSilentCaptureLiveImmediately(t *testing.T) {
 
 func TestLateVisualizerOpenOutsideReadyClosesServiceInsteadOfStoringIt(t *testing.T) {
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, _ []float32) (int, error) {
 			<-ctx.Done()
@@ -315,7 +315,7 @@ func TestLateVisualizerOpenOutsideReadyClosesServiceInsteadOfStoringIt(t *testin
 
 func TestQuitRejectsVisualizerResultThatArrivesBeforeQuitCommandRuns(t *testing.T) {
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, _ []float32) (int, error) {
 			<-ctx.Done()
@@ -420,7 +420,7 @@ func TestTickAppliesLatest32BandsAndLiveMetadata(t *testing.T) {
 
 func TestTickKeepsSilentServiceLiveWithoutFirstFrame(t *testing.T) {
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, _ []float32) (int, error) {
 			<-ctx.Done()
@@ -434,7 +434,7 @@ func TestTickKeepsSilentServiceLiveWithoutFirstFrame(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close() })
 
 	next, _ := (model{phase: phaseReady, vizOpening: true}).Update(
-		visualizerOpenedMsg{service: service, source: "COREAUDIO"},
+		visualizerOpenedMsg{service: service, source: "PIPEWIRE"},
 	)
 	live := next.(model)
 
@@ -449,7 +449,7 @@ func TestTickKeepsSilentServiceLiveWithoutFirstFrame(t *testing.T) {
 			got.vizLive,
 		)
 	}
-	if got.vizSource != "COREAUDIO" || got.note != "" || got.vizTerminal {
+	if got.vizSource != "PIPEWIRE" || got.note != "" || got.vizTerminal {
 		t.Fatalf(
 			"silent service source=%q note=%q terminal=%v",
 			got.vizSource,
@@ -608,7 +608,7 @@ func TestSilentCaptureTransitionsFromPauseToPlaying(t *testing.T) {
 	play := make(chan struct{})
 	sent := false
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, dst []float32) (int, error) {
 			if !sent {
@@ -632,7 +632,7 @@ func TestSilentCaptureTransitionsFromPauseToPlaying(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close() })
 
 	next, _ := (model{phase: phaseReady, vizOpening: true}).Update(
-		visualizerOpenedMsg{service: service, source: "COREAUDIO"},
+		visualizerOpenedMsg{service: service, source: "PIPEWIRE"},
 	)
 	paused := next.(model)
 	if !paused.vizLive || paused.vizService != service {
@@ -654,7 +654,7 @@ func TestSilentCaptureTransitionsFromPauseToPlaying(t *testing.T) {
 	if !nonzero {
 		t.Fatal("playing source did not produce nonzero targets")
 	}
-	if playing.vizService != service || !playing.vizLive || playing.vizSource != "COREAUDIO" {
+	if playing.vizService != service || !playing.vizLive || playing.vizSource != "PIPEWIRE" {
 		t.Fatalf(
 			"playing capture service=%v live=%v source=%q",
 			playing.vizService,
@@ -667,7 +667,7 @@ func TestSilentCaptureTransitionsFromPauseToPlaying(t *testing.T) {
 func TestTickKeepsFreshSilenceFrameLive(t *testing.T) {
 	sent := false
 	source := &uiFakeSource{
-		name:   "COREAUDIO",
+		name:   "PIPEWIRE",
 		format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 		read: func(ctx context.Context, dst []float32) (int, error) {
 			if !sent {
@@ -687,7 +687,7 @@ func TestTickKeepsFreshSilenceFrameLive(t *testing.T) {
 
 	frame := waitForVisualizerFrame(t, service)
 	next, _ := (model{phase: phaseReady, vizOpening: true}).Update(
-		visualizerOpenedMsg{service: service, source: "COREAUDIO"},
+		visualizerOpenedMsg{service: service, source: "PIPEWIRE"},
 	)
 	next, _ = next.(model).Update(tickMsg(frame.At.Add(visualizerFrameFreshness / 2)))
 	got := next.(model)
@@ -701,8 +701,8 @@ func TestTickKeepsFreshSilenceFrameLive(t *testing.T) {
 			got.vizTerminal,
 		)
 	}
-	if got.vizSource != "COREAUDIO" {
-		t.Fatalf("vizSource = %q, want COREAUDIO", got.vizSource)
+	if got.vizSource != "PIPEWIRE" {
+		t.Fatalf("vizSource = %q, want PIPEWIRE", got.vizSource)
 	}
 	for band, value := range got.vizTargets {
 		if value != 0 {
@@ -755,7 +755,7 @@ func TestVisualizerOpenErrorFallsBackAndNotifiesOnce(t *testing.T) {
 		t:          10,
 		vizOpening: true,
 		vizLive:    true,
-		vizSource:  "COREAUDIO",
+		vizSource:  "PIPEWIRE",
 	}
 
 	next, cmd := m.Update(visualizerOpenedMsg{err: errors.New("permission denied")})
@@ -878,7 +878,7 @@ func TestQuitStartsVisualizerCloseWithoutWaiting(t *testing.T) {
 			releaseClose := make(chan struct{})
 			defer close(releaseClose)
 			source := &uiFakeSource{
-				name:   "COREAUDIO",
+				name:   "PIPEWIRE",
 				format: visualizer.Format{SampleRate: 48_000, Channels: 1},
 				read: func(ctx context.Context, _ []float32) (int, error) {
 					<-ctx.Done()

@@ -1,5 +1,3 @@
-//go:build !darwin
-
 package engine
 
 // X11 and friends let a normal window sit fully offscreen and keep rendering,

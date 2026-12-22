@@ -239,19 +239,10 @@ quote_shell_word() {
 }
 
 browser_found() {
-	case "$OS" in
-		Darwin)
-			[ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ] ||
-				command -v google-chrome >/dev/null 2>&1 ||
-				command -v chromium >/dev/null 2>&1
-			;;
-		Linux)
-			command -v google-chrome >/dev/null 2>&1 ||
-				command -v google-chrome-stable >/dev/null 2>&1 ||
-				command -v chromium >/dev/null 2>&1 ||
-				command -v chromium-browser >/dev/null 2>&1
-			;;
-	esac
+	command -v google-chrome >/dev/null 2>&1 ||
+		command -v google-chrome-stable >/dev/null 2>&1 ||
+		command -v chromium >/dev/null 2>&1 ||
+		command -v chromium-browser >/dev/null 2>&1
 }
 
 tty_available() {
@@ -268,26 +259,7 @@ confirm() {
 }
 
 warn_no_browser() {
-	case "$OS" in
-		Darwin)
-			printf '\nWarning: install Google Chrome before running amtui.\n' >&2
-			;;
-		Linux)
-			printf '\nWarning: install Google Chrome or Chromium with Widevine support.\n' >&2
-			;;
-	esac
-}
-
-install_chrome_darwin() {
-	if ! command -v brew >/dev/null 2>&1; then
-		printf 'Homebrew is not available. Install Chrome manually:\n' >&2
-		printf '  https://www.google.com/chrome/\n' >&2
-		return
-	fi
-	if confirm "Install Google Chrome now with Homebrew?"; then
-		brew install --cask google-chrome ||
-			die "brew install --cask google-chrome failed"
-	fi
+	printf '\nWarning: install Google Chrome or Chromium with Widevine support.\n' >&2
 }
 
 install_chrome_linux() {
@@ -337,10 +309,7 @@ ensure_browser() {
 		warn_no_browser
 		return
 	fi
-	case "$OS" in
-		Darwin) install_chrome_darwin ;;
-		Linux) install_chrome_linux ;;
-	esac
+	install_chrome_linux
 	if browser_found; then
 		printf 'Browser found — continuing.\n'
 	else
@@ -425,17 +394,7 @@ if OS=$(uname -s); then
 else
 	die "cannot determine the operating system"
 fi
-case "$OS" in
-	Darwin)
-		command -v clang >/dev/null 2>&1 ||
-			die "Xcode Command Line Tools are required: xcode-select --install"
-		;;
-	Linux)
-		;;
-	*)
-		die "unsupported operating system: $OS"
-		;;
-esac
+[ "$OS" = Linux ] || die "unsupported operating system: $OS"
 
 if GO_VERSION=$(go version); then
 	:
@@ -483,20 +442,8 @@ if [ -n "$CONFIGURED_GOMODCACHE" ] && [ -e "$CONFIGURED_GOMODCACHE" ]; then
 fi
 
 printf 'Building %s for %s with %s...\n' "$PROGRAM" "$OS" "$GO_VERSION"
-case "$OS" in
-	Darwin)
-		# Isolate the cache so runtime/cgo is compiled for the same deployment
-		# target as the CoreAudio bridge (avoids thousands of linker warnings).
-		MACOSX_DEPLOYMENT_TARGET=14.2 \
-			GOCACHE="$BUILD_DIR/go-cache" \
-			CGO_ENABLED=1 \
-			go build -trimpath -ldflags="-s -w" -o "$BUILD_DIR/$PROGRAM" .
-		;;
-	Linux)
-		CGO_ENABLED=0 \
-			go build -trimpath -ldflags="-s -w" -o "$BUILD_DIR/$PROGRAM" .
-		;;
-esac
+CGO_ENABLED=0 \
+	go build -trimpath -ldflags="-s -w" -o "$BUILD_DIR/$PROGRAM" .
 
 mkdir -p "$PREFIX" || die "cannot create install directory: $PREFIX"
 if INSTALL_TEMP=$(mktemp "$PREFIX/.amtui-install.XXXXXX"); then
@@ -556,13 +503,6 @@ if [ -n "$CONFIG_FILE_1" ]; then
 	fi
 fi
 
-case "$OS" in
-	Darwin)
-		printf '\nOn first launch, allow System Audio Recording for the terminal/amtui.\n'
-		;;
-	Linux)
-		printf '\nLive visualizer requires pipewire-pulse or PulseAudio.\n'
-		;;
-esac
+printf '\nLive visualizer requires pipewire-pulse or PulseAudio.\n'
 
 printf '\nRun: amtui\n'

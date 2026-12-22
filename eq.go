@@ -136,7 +136,7 @@ func eqGainLabel(g int) string {
 	}
 }
 
-// eqTitle matches the visualizer's "VISUALIZER · LIVE · COREAUDIO" style.
+// eqTitle matches the visualizer's "VISUALIZER · LIVE · PIPEWIRE" style.
 func eqTitle(gains [10]int, sel int) string {
 	return fmt.Sprintf("EQUALIZER · %s · %s %s",
 		strings.ToUpper(eqPresetName(gains)), eqBandFreqLabel(sel), eqGainLabel(gains[sel]))

@@ -38,7 +38,7 @@ func TestLayoutFits(t *testing.T) {
 		source  string
 	}{
 		{opening: true},
-		{live: true, source: "COREAUDIO"},
+		{live: true, source: "PIPEWIRE"},
 		{live: true, source: "PIPEWIRE"},
 		{},
 	}

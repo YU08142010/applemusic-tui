@@ -1,13 +1,10 @@
 # applemusic-tui — Apple Music in your terminal, on Linux
 
-**English** · [Русский](README.ru.md)
-
 ![Go 1.26](https://img.shields.io/badge/Go-1.26-555?style=flat-square&logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-555?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)
 
-> **This fork is Linux only.** macOS and Windows are not supported or tested here;
-> anything below that mentions them comes from the upstream project.
+> **This fork is Linux only.** It does not build on macOS or Windows.
 
 `amtui` is a terminal Apple Music player — a full TUI client with catalog
 search, a live audio spectrum visualizer and synced lyrics, running on
@@ -20,12 +17,9 @@ the audio legally, amtui just gives it a terminal face.
 ## Why amtui
 
 Terminal Apple Music clients are usually AppleScript remotes for the macOS
-Music.app: Mac-only, and limited to steering an app that has to be running
-anyway. amtui talks to Apple Music's **web** player through MusicKit instead,
-which changes what is possible:
+Music.app, which does not exist on Linux. amtui talks to Apple Music's **web**
+player through MusicKit instead:
 
-- **Linux, not just macOS.** The same Go binary runs on both. (Linux support is
-  newer — see the note under [Requirements](#requirements).)
 - **The full catalog, in the terminal.** Search songs, albums and playlists
   straight from MusicKit — no desktop app in the loop.
 - **A real spectrum visualizer.** Actual system-audio PCM through an FFT, not a
@@ -43,7 +37,7 @@ which changes what is possible:
   playlists and singles as half-block artwork, arrow keys to pick, `↵` to play.
 - **Live visualizer** — what is actually playing: system-audio PCM through a
   4096-sample Hann-window FFT into 32 bands (denser at low frequencies), 30 fps.
-  CoreAudio process tap on macOS, PipeWire/PulseAudio monitor on Linux. Falls
+  PipeWire/PulseAudio monitor. Falls
   back to a clearly labeled simulated animation when live capture is
   unavailable. Three looks, cycled with `v`: Winamp-style **bars**, a spinning
   **torus** whose tube corrugates with the spectrum, and a wireframe **sphere**
@@ -52,7 +46,7 @@ which changes what is possible:
   no API keys, with the album cover rendered beside them in half-block color.
 - **Last.fm scrobbling** — optional, off until you set it up. Counts time
   actually listened, so seeking to the end does not scrobble a track.
-- **MPRIS on Linux** — media keys, panel widgets, lock screens and `playerctl`
+- **MPRIS** — media keys, panel widgets, lock screens and `playerctl`
   drive it like any desktop player. Appears automatically when there is a
   session bus.
 - **Themes** — six built-in palettes cycled with `t`, overridable per color in
@@ -90,55 +84,20 @@ through the system mixer (the web player serves AAC 256; no lossless).
 
 - An active **Apple Music subscription**
 - **Go 1.26+** (to build from source)
-- **Chrome or Chromium**
-  - macOS: any recent Chrome/Chromium
-  - Linux: a Widevine-capable browser — `google-chrome`, or Chromium with the
-    Widevine plugin (e.g. `chromium-widevine` on the AUR)
-  - Windows: Google Chrome or Microsoft Edge (auto-detected; `AMTUI_CHROME`
-    overrides)
-- **macOS 14.2+** (the live visualizer uses a CoreAudio process tap),
-  or **Linux** with `pipewire-pulse` (or plain PulseAudio) for live capture
+- **Chrome or Chromium** with Widevine — `google-chrome`, or Chromium with the
+  Widevine plugin (e.g. `chromium-widevine` on the AUR)
+- **Linux** with `pipewire-pulse` (or plain PulseAudio) for the live visualizer
 
-> Linux support is **experimental** — designed for Arch/Ubuntu, currently less
-> tested than macOS. On Hyprland the browser window is auto-hidden into a
-> special workspace (Wayland forbids offscreen positioning); other Wayland
-> compositors may leave the window visible for now.
-
-> Windows is now built and tested in CI, but there is still no system-audio
-> capture backend, so the visualizer always runs in its labeled simulated
-> mode. Use Windows Terminal — the legacy console does not render the TUI
-> correctly. From Git Bash, run it with `winpty amtui`.
+> Designed for Arch and Ubuntu. On Hyprland the browser window is auto-hidden
+> into a special workspace (Wayland forbids offscreen positioning); other
+> Wayland compositors may leave the window visible.
 
 ## Install
-
-### Prebuilt binaries
-
-Grab the archive for your platform from the
-[latest release](https://github.com/k1y0miiii/applemusic-tui/releases/latest) —
-macOS (Apple Silicon / Intel), Linux (x86-64 / arm64) and Windows
-(x86-64 / arm64):
-
-```sh
-tar -xzf amtui-*-linux-amd64.tar.gz
-sudo install -m755 amtui-*/amtui /usr/local/bin/amtui
-amtui --version
-```
-
-Every release ships a `SHA256SUMS` file; verify with `shasum -a 256 -c SHA256SUMS`.
-
-macOS binaries are unsigned, so the first launch needs
-`xattr -d com.apple.quarantine amtui` (or right-click → Open).
-
-Windows: unzip the archive and run `amtui.exe` from Windows Terminal or
-PowerShell. The binary is unsigned, so SmartScreen may say "Windows protected
-your PC" — click More info → Run anyway. If Defender quarantines it (a known
-false positive for stripped Go binaries), build from source with `install.ps1`
-instead.
 
 ### From source
 
 ```sh
-git clone https://github.com/k1y0miiii/applemusic-tui
+git clone https://github.com/YU08142010/applemusic-tui
 cd applemusic-tui
 ./install.sh
 ```
@@ -147,34 +106,13 @@ The script builds from source and installs `amtui` (plus `applemusic` and
 `applemusic-tui` aliases) into `~/.local/bin`, adding it to PATH for
 zsh / bash / fish. `--prefix DIR` installs elsewhere, `--no-path` leaves your
 shell config alone. If Chrome is missing, the installer offers to install it
-(Homebrew on macOS, the official `.deb` or AUR on Linux).
+(the official `.deb` or the AUR).
 
-On macOS the live visualizer needs the Xcode Command Line Tools
-(`xcode-select --install`) — the installer checks for them.
-
-Prefer doing it by hand? `go build -o amtui .` works too; a `CGO_ENABLED=0`
-build runs the visualizer in simulated mode instead of capturing real audio.
+Prefer doing it by hand? `go build -o amtui .` works too.
 
 Run the test suite with `make test`, or `make verify` for the full check.
 
-#### Windows
-
-```powershell
-git clone https://github.com/k1y0miiii/applemusic-tui
-cd applemusic-tui
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-The script builds `amtui` from source and installs it (plus `applemusic` and
-`applemusic-tui` shims) into `%LOCALAPPDATA%\Programs\amtui`, adding that
-directory to your user PATH. `-Prefix DIR` installs elsewhere, `-NoPath`
-leaves your PATH alone. Needs Go 1.26+ and Git on PATH; no admin rights
-required.
-
-> Building all release archives yourself: `make dist`. macOS is the only host
-> that produces a complete set — the darwin builds need cgo for the CoreAudio
-> visualizer, while the Linux and Windows targets are pure Go and
-> cross-compile from anywhere.
+`make dist` builds the amd64 and arm64 release archives.
 
 ## First run
 
@@ -253,7 +191,7 @@ panel borders pulse with the bass — `visualizer.pulse` turns that off.
 Both 3D shapes are plain ASCII over the same 32 bands the bars use, so they cost
 no extra audio work and follow the active theme's accent colors.
 
-## MPRIS (Linux)
+## MPRIS
 
 amtui publishes itself on D-Bus as `org.mpris.MediaPlayer2.amtui`, so the
 desktop can drive it without the terminal being focused:
@@ -266,8 +204,8 @@ playerctl -p amtui metadata
 Media keys, panel applets and lock screens pick it up on their own. Play,
 pause, next, previous, seek and volume are wired; there is no track list and
 nothing to raise, and both are declared as such. It appears whenever a session
-bus is present and is silently skipped when there is not — a TTY, a container,
-or macOS.
+bus is present and is silently skipped when there is not — a TTY or a
+container.
 
 ## Last.fm
 
@@ -307,7 +245,7 @@ pulse, the waveform progress bar and the album art on or off.
 
 | Environment variable | Effect |
 | --- | --- |
-| `AMTUI_CHROME` | Path to the Chrome/Chromium binary (overrides auto-detection; also covers Microsoft Edge on Windows) |
+| `AMTUI_CHROME` | Path to the Chrome/Chromium binary (overrides auto-detection) |
 | `AMTUI_CONFIG_DIR` | Config directory (default `~/.config/amtui`) |
 | `AMTUI_DEBUG` | Run the browser visibly, with verbose logging |
 

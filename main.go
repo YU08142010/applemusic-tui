@@ -503,7 +503,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.vizOpening = true
 			cmds = append(cmds, openVisualizerCmd(visualizer.OpenSystemSource))
 		}
-		// A machine with no session bus — a TTY, a container, macOS — simply
+		// A machine with no session bus — a TTY or a container — simply
 		// has no MPRIS, which is not an error worth showing. MPRIS is re-published
 		// after a reconnect because its controls hold the old engine.
 		if srv, err := mpris.Publish(mprisControls{eng: m.eng, quit: m.mprisQuit}); err == nil {
@@ -1607,9 +1607,6 @@ func main() {
 	// wheel, and all-motion floods the loop with a message per pointer move.
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
-		if runtime.GOOS == "windows" {
-			log.Fatalf("%v (amtui needs a Windows console — run it in Windows Terminal or PowerShell; from Git Bash/mintty: winpty amtui)", err)
-		}
 		log.Fatal(err)
 	}
 }

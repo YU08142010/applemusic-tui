@@ -14,11 +14,8 @@ permissions:
   contents: write
 
 jobs:
-  # One macOS runner covers the whole matrix: darwin needs CGO_ENABLED=1 for the
-  # CoreAudio visualizer and so cannot be cross-compiled from Linux, while the
-  # linux and windows targets are pure Go and cross-compile from anywhere.
   release:
-    runs-on: macos-14
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -28,20 +25,8 @@ jobs:
           check-latest: true
 
       # The engine tests drive a real headless Chrome through CDP and have no
-      # skip guard, so the runner needs a browser. Gating the release on them is
-      # deliberate: shipping an unverified binary is the worse failure.
-      # --no-quarantine is gone from brew, and passing it aborts the step before
-      # anything is installed. It is not needed either: Homebrew no longer
-      # quarantines casks, which is why the flag went away. Skip the install
-      # altogether when the runner image already ships Chrome.
-      - name: Install Chrome for the engine tests
-        run: |
-          if [ -d "/Applications/Google Chrome.app" ]; then
-            echo "Chrome already present on the runner"
-          else
-            brew install --cask google-chrome
-          fi
-
+      # skip guard; the ubuntu image already ships Chrome. Gating the release on
+      # them is deliberate: shipping an unverified binary is the worse failure.
       - name: Verify before shipping
         run: make vet test
 
@@ -76,9 +61,9 @@ jobs:
           name: amtui-${{ steps.v.outputs.version }}
           path: dist/
 
-      # Idempotent on purpose. Hosted macOS runners are scarce enough that a
-      # release can end up published from a local build while the tag's run is
-      # still queued, and a re-run of a green build should not fail either. So
+      # Idempotent on purpose. A release can end up published from a local build
+      # before the tag's run finishes, and a re-run of a green build should not
+      # fail either. So
       # create the release if it is missing, and otherwise refresh its files.
       #
       # Notes are only generated when the release is being created here; an

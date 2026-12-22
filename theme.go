@@ -63,8 +63,7 @@ func nextTheme(name string) theme {
 	return themes[0]
 }
 
-// configDir matches the engine's convention (engine/engine.go:65) rather than
-// os.UserConfigDir, which on macOS points at ~/Library/Application Support.
+// configDir matches the engine's convention (profileDir in engine/engine.go).
 // AMTUI_CONFIG_DIR overrides it, which is also how the tests isolate state.
 func configDir() string {
 	if d := os.Getenv("AMTUI_CONFIG_DIR"); d != "" {

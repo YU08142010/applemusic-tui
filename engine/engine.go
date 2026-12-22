@@ -95,8 +95,7 @@ func launch(dir string, visible bool) (context.Context, []context.CancelFunc) {
 	}
 	if !visible {
 		// Headed window, not true headless — headless has no audio output and
-		// unreliable Widevine. macOS clamps the offscreen position to leave a
-		// narrow strip visible; open() reapplies normal offscreen bounds via CDP.
+		// unreliable Widevine. open() reapplies the offscreen bounds via CDP.
 		opts = append(opts,
 			chromedp.Flag("window-position", "-32000,-32000"),
 			chromedp.Flag("window-size", "1000,700"),
@@ -117,7 +116,7 @@ func open(dir string, visible bool) (context.Context, []context.CancelFunc, erro
 	ctx, cancels := launch(dir, visible)
 	if err := chromedp.Run(ctx, chromedp.Navigate("https://music.apple.com/")); err != nil {
 		closeAll(cancels)
-		return nil, nil, fmt.Errorf("launching browser: %w (install Google Chrome — or Microsoft Edge on Windows — or set AMTUI_CHROME to the browser binary)", err)
+		return nil, nil, fmt.Errorf("launching browser: %w (install Google Chrome or set AMTUI_CHROME to the browser binary)", err)
 	}
 	if !visible {
 		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
