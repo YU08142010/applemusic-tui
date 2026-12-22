@@ -186,6 +186,11 @@ type model struct {
 	scrDone   bool          // already scrobbled this play
 
 	// search overlay
+	// a seek the player has not reported reaching yet
+	seeking bool
+	seekPos time.Duration
+	seekAt  float64
+
 	// the system volume; sys is nil in tests, sysOK false until it has answered
 	sys      *systemVolume
 	sysOK    bool
@@ -369,6 +374,15 @@ func visualizerFrameStale(now, frameAt time.Time) bool {
 
 func snap(st engine.State) string {
 	return fmt.Sprintf("%s|%d|%d", st.Now.ID, len(st.Queue), st.QueuePos)
+}
+
+// seek shows the new position at once and asks the player to go there.
+func (m model) seek(pos time.Duration) (model, tea.Cmd) {
+	m.st.Pos = pos
+	m.seeking, m.seekPos, m.seekAt = true, pos, m.t
+	m.wv.reset() // the recorded waveform no longer matches the new position
+	eng := m.eng
+	return m, doCmd(func() error { return eng.SeekTo(pos) })
 }
 
 func doCmd(f func() error) tea.Cmd {
@@ -615,6 +629,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			newSt := msg.st
 			// keep the optimistic clock for small drift: the polled position
 			// lags by up to the poll interval and would flick lyrics back
+			if m.seeking {
+				// until the player gets there, polls still report where it was
+				d := newSt.Pos - m.seekPos
+				if newSt.Now.ID != m.st.Now.ID || m.t-m.seekAt > 10 || (d > -1500*time.Millisecond && d < 3*time.Second) {
+					m.seeking = false
+				} else {
+					newSt.Pos = m.st.Pos
+				}
+			}
 			if newSt.Now.ID == m.st.Now.ID {
 				if d := newSt.Pos - m.st.Pos; d > -1500*time.Millisecond && d < 1500*time.Millisecond {
 					newSt.Pos = m.st.Pos
@@ -941,10 +964,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.focus == focusPlayer {
-			m.st.Pos = max(m.st.Pos-5*time.Second, 0)
-			m.wv.reset()
-			p := m.st.Pos
-			return m, doCmd(func() error { return eng.SeekTo(p) })
+			return m.seek(max(m.st.Pos-5*time.Second, 0))
 		}
 	case "right":
 		if m.focus == focusRecent {
@@ -952,10 +972,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.focus == focusPlayer {
-			m.st.Pos = min(m.st.Pos+5*time.Second, m.st.Dur)
-			m.wv.reset()
-			p := m.st.Pos
-			return m, doCmd(func() error { return eng.SeekTo(p) })
+			return m.seek(min(m.st.Pos+5*time.Second, m.st.Dur))
 		}
 	}
 	return m, nil

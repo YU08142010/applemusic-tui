@@ -74,12 +74,12 @@ const stateJS = `(async () => {
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
     authed: mk.isAuthorized === true,
-    playing: mk.playbackState === 2,
+    playing: window.__amtuiSeekSilent ? !!window.__amtuiSeekResume : mk.playbackState === 2,
     initializing,
     engineReady,
     hiddenStall,
     eq: !!(window.__amtuiEQ && audio && window.__amtuiEQ.graphs.has(audio)),
-    pos: mk.currentPlaybackTime || 0,
+    pos: window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
     dur: mk.currentPlaybackDuration || 0,
     volume: Math.round((mk.volume || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1,
@@ -160,6 +160,11 @@ const playPauseJS = `(() => {
   const mk = MusicKit.getInstance();
   const el = document.querySelector('audio');
   const playing = mk.playbackState === 2 && (!el || !el.paused);
+  // During a silent seek the player looks paused to the user.
+  if (window.__amtuiSeekSilent) {
+    window.__amtuiSeekResume = !window.__amtuiSeekResume;
+    return true;
+  }
   if (window.__amtuiTransportRunning) return true;
   window.__amtuiTransportRunning = true;
   const toggle = async () => {
@@ -220,9 +225,58 @@ const prevJS = `(() => {
   return true;
 })()`
 
+// The player throws away audio behind the position, and while paused it ignores
+// a seek to anything it no longer holds. Such a seek is made by playing muted,
+// seeking, and pausing again. Calls arriving meanwhile only move the target.
 const seekJS = `(() => {
-  ` + trapJS + `
-  trap('seek')(MusicKit.getInstance().seekToTime(%f));
+  ` + trapJS + playerWaitJS + `
+  const mk = MusicKit.getInstance();
+  window.__amtuiSeekTarget = %f;
+  if (window.__amtuiSeekRunning) return true;
+  window.__amtuiSeekRunning = true;
+  const item = () => mk.nowPlayingItem && mk.nowPlayingItem.id;
+  const held = (el, t) => {
+    const b = el.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (t >= b.start(i) - 0.5 && t <= b.end(i)) return true;
+    }
+    return b.length === 0;
+  };
+  const seek = async () => {
+    let el = null, wasMuted = false, started = item();
+    try {
+      let done;
+      while (done !== window.__amtuiSeekTarget && item() === started) {
+        const to = done = window.__amtuiSeekTarget;
+        const audio = document.getElementById('apple-music-player') || document.querySelector('audio');
+        if (!el && mk.playbackState !== 2 && audio && !held(audio, to)) {
+          el = audio;
+          wasMuted = el.muted;
+          el.muted = true;
+          window.__amtuiSeekResume = false;
+          window.__amtuiSeekSilent = true;
+          trap('seek')(mk.play());
+          await waitFor(() => mk.playbackState === 2 && !el.paused, 5000, 'seek');
+        }
+        trap('seek')(mk.seekToTime(to));
+        // The position moves before the seek is over, and until it is over a
+        // pause is lost.
+        await waitFor(() => item() !== started ||
+          (Math.abs(mk.currentPlaybackTime - to) < 1.5 && mk.playbackState !== 6 && !(audio && audio.seeking)),
+          5000, 'seek');
+      }
+      // Another track chosen meanwhile is left to play.
+      if (el && !window.__amtuiSeekResume && item() === started) {
+        trap('seek')(mk.pause());
+        await waitFor(() => mk.playbackState !== 2, 3000, 'seek');
+      }
+    } finally {
+      if (el) el.muted = wasMuted;
+      window.__amtuiSeekSilent = false;
+      window.__amtuiSeekRunning = false;
+    }
+  };
+  trap('seek')(seek());
   return true;
 })()`
 

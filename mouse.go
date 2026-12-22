@@ -203,10 +203,7 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue, inRecent bool) (tea.
 			return m, nil
 		}
 		m.focus = focusPlayer
-		m.st.Pos = time.Duration(float64(m.st.Dur) * float64(x) / float64(barW))
-		m.wv.reset() // the recorded waveform no longer matches the new position
-		pos := m.st.Pos
-		return m, doCmd(func() error { return eng.SeekTo(pos) })
+		return m.seek(time.Duration(float64(m.st.Dur) * float64(x) / float64(barW)))
 	}
 	return m, nil
 }
