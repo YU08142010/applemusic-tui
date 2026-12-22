@@ -44,7 +44,7 @@ func Fetch(ctx context.Context, artist, title string, dur time.Duration) (Lyrics
 	if err != nil {
 		return Lyrics{}, err
 	}
-	req.Header.Set("User-Agent", "amtui/0.1 (https://github.com/k1y0miiii/applemusic-tui)")
+	req.Header.Set("User-Agent", "amtui/0.1 (https://github.com/YU08142010/applemusic-tui)")
 	resp, err := client.Do(req)
 	if err != nil {
 		return Lyrics{}, err

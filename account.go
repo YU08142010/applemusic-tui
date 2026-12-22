@@ -6,7 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/k1y0miiii/applemusic-tui/engine"
+	"github.com/YU08142010/applemusic-tui/engine"
 )
 
 func accountCmd(eng *engine.Engine) tea.Cmd {

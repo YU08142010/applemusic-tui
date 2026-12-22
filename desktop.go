@@ -5,8 +5,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/k1y0miiii/applemusic-tui/engine"
-	"github.com/k1y0miiii/applemusic-tui/mpris"
+	"github.com/YU08142010/applemusic-tui/engine"
+	"github.com/YU08142010/applemusic-tui/mpris"
 )
 
 // mprisControls adapts the engine to what MPRIS needs. Quit goes through a

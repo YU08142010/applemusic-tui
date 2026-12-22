@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/k1y0miiii/applemusic-tui/engine"
+	"github.com/YU08142010/applemusic-tui/engine"
 )
 
 func drainStates(t *testing.T, m model, msg stateMsg, n int) model {

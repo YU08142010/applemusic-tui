@@ -252,3 +252,9 @@ pulse, the waveform progress bar and the album art on or off.
 ## License
 
 [MIT](LICENSE)
+
+## Credits
+
+This project started as a fork of
+[k1y0miiii/applemusic-tui](https://github.com/k1y0miiii/applemusic-tui) and is
+now developed separately, for Linux only.
