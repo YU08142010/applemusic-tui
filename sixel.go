@@ -33,6 +33,15 @@ type graphics struct {
 
 	slots []slot // this frame's cover rows, indexed by placeholder rune
 	cache map[coverKey][]string
+
+	// painted remembers finished lines: a strip is kilobytes long, and most
+	// lines are the same from one frame to the next.
+	painted map[string]paintedLine
+}
+
+type paintedLine struct {
+	slots []slot // the placements the line was painted with
+	out   string
 }
 
 type slot struct {
@@ -80,6 +89,11 @@ func (g *graphics) paint(view string) string {
 		if !strings.ContainsFunc(line, isPlaceholder) {
 			continue
 		}
+		// The same placeholders can stand for another cover in this frame.
+		if p, ok := g.painted[line]; ok && slices.Equal(p.slots, g.used(line)) {
+			lines[i] = p.out
+			continue
+		}
 		var out, draws strings.Builder
 		runes := []rune(line)
 		for j := 0; j < len(runes); {
@@ -102,6 +116,10 @@ func (g *graphics) paint(view string) string {
 			j += n
 		}
 		lines[i] = out.String() + draws.String()
+		if g.painted == nil || len(g.painted) >= 256 {
+			g.painted = map[string]paintedLine{}
+		}
+		g.painted[line] = paintedLine{g.used(line), lines[i]}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -130,6 +148,21 @@ func fit(img image.Image, w, h int) *image.Paletted {
 	left, top := (w-iw)/2, (h-ih)/2
 	for y := range ih {
 		copy(out.Pix[out.PixOffset(left, top+y):], art.Pix[art.PixOffset(0, y):art.PixOffset(iw, y)])
+	}
+	return out
+}
+
+// used lists the placements whose placeholders appear on line.
+func (g *graphics) used(line string) []slot {
+	var out []slot
+	last := rune(0)
+	for _, r := range line {
+		if r != last && isPlaceholder(r) {
+			if k := int(r - placeholderBase); k < len(g.slots) {
+				out = append(out, g.slots[k])
+			}
+		}
+		last = r
 	}
 	return out
 }

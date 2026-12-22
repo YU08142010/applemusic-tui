@@ -27,16 +27,17 @@ func (m model) tabBox(body string, selected bool, padding int) string {
 	if selected {
 		border = m.pulsedAccent()
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
-		Padding(0, padding).Render(body)
+	gap := strings.Repeat(" ", padding)
+	body = gap + body + gap
+	return box(body, width(body), 0, border)
 }
 
 func (m model) playerTab() string {
-	label := lipgloss.NewStyle().Foreground(fgDim)
+	fg := fgDim
 	if !m.searchOpen {
-		label = lipgloss.NewStyle().Foreground(accentHi).Bold(true)
+		fg = accentHi
 	}
-	return m.tabBox(label.Render("Player"), !m.searchOpen, 2)
+	return m.tabBox(colored(fg, !m.searchOpen, "Player"), !m.searchOpen, 2)
 }
 
 // searchWidth is the outer width of the search box, which its dropdown shares.
@@ -58,15 +59,15 @@ func (m model) searchBox() string {
 			lipgloss.NewStyle().Foreground(fgBright).Render(string(q)) +
 			lipgloss.NewStyle().Foreground(accentHi).Render("▊")
 	case m.sQuery != "":
-		text = lipgloss.NewStyle().Foreground(fgDim).Render("/ " + m.sQuery)
+		text = colored(fgDim, false, "/ "+m.sQuery)
 	default:
-		text = lipgloss.NewStyle().Foreground(fgFaint).Render(searchPlaceholder)
+		text = colored(fgFaint, false, searchPlaceholder)
 	}
 	return m.tabBox(pad(text, inner), m.searchOpen, 1)
 }
 
 func (m model) tabBar() string {
-	return lipgloss.JoinHorizontal(lipgloss.Top, m.playerTab(), m.searchBox())
+	return beside(m.playerTab(), m.searchBox())
 }
 
 // tabAt is the box of the bar drawn at a screen cell.

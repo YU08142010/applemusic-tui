@@ -947,10 +947,12 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // pad truncates/pads a styled line to exactly w columns.
 func pad(s string, w int) string {
-	if lipgloss.Width(s) > w {
+	n := width(s)
+	if n > w || strings.ContainsAny(s, "\n\r\t") {
 		s = lipgloss.NewStyle().MaxWidth(w).Render(s)
+		n = lipgloss.Width(s)
 	}
-	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
+	return s + strings.Repeat(" ", max(0, w-n))
 }
 
 func centeredRows(s string, w, rows int) string {
@@ -973,10 +975,7 @@ func panel(title, body string, w, h int, focused bool, accentNow lipgloss.Color)
 		bc, tc = accentNow, accentHi
 	}
 	head := lipgloss.NewStyle().Foreground(tc).Bold(true).Render(" " + title)
-	content := pad(head, w) + "\n" + body
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).BorderForeground(bc).
-		Width(w).Height(h).Render(content)
+	return box(pad(head, w)+"\n"+body, w, h, bc)
 }
 
 func (m model) queuePanel(w, h int) string {
@@ -1017,11 +1016,11 @@ func (m model) queuePanel(w, h int) string {
 		if i == m.st.QueuePos {
 			prefix, ts, as = "▶ ", fgBright, fgDim
 		}
-		left := lipgloss.NewStyle().Foreground(accentHi).Render(prefix) +
-			lipgloss.NewStyle().Foreground(ts).Render(tr.Title) +
-			lipgloss.NewStyle().Foreground(as).Render(" — "+tr.Artist)
-		dur := lipgloss.NewStyle().Foreground(fgFaint).Render(fmtTime(tr.Duration))
-		gap := w - lipgloss.Width(left) - lipgloss.Width(dur) - 1
+		left := colored(accentHi, false, prefix) +
+			colored(ts, false, tr.Title) +
+			colored(as, false, " — "+tr.Artist)
+		dur := colored(fgFaint, false, fmtTime(tr.Duration))
+		gap := w - width(left) - width(dur) - 1
 		line := left + strings.Repeat(" ", max(1, gap)) + dur
 		if m.focus == focusQueue && i == m.selIdx {
 			line = lipgloss.NewStyle().Background(selBg).Render(pad(line, w))
@@ -1043,10 +1042,9 @@ func (m model) recentTitle() string {
 // placeholderTile stands in until a cover arrives, or forever when the entry has
 // no artwork at all.
 func placeholderTile(w, h int) []string {
-	st := lipgloss.NewStyle().Foreground(borderDim)
 	out := make([]string, h)
 	for r := range out {
-		out[r] = st.Render(strings.Repeat("░", w))
+		out[r] = colored(borderDim, false, strings.Repeat("░", w))
 	}
 	return out
 }
@@ -1304,8 +1302,7 @@ func (m model) vizPanel(w, h int) string {
 	var b strings.Builder
 	for r := 0; r < rows; r++ {
 		level := float64(rows - r)
-		st := lipgloss.NewStyle().Foreground(barZoneColor(level, rows))
-		markSt := lipgloss.NewStyle().Foreground(fgDim)
+		color := barZoneColor(level, rows)
 		var row strings.Builder
 		for i := 0; i < bars; i++ {
 			peak := 0.0
@@ -1314,12 +1311,11 @@ func (m model) vizPanel(w, h int) string {
 			}
 			switch kind, glyph := barCellAt(heights[i], level, peak, peaks != nil); kind {
 			case barCellFull:
-				row.WriteString(st.Render("██"))
+				row.WriteString(colored(color, false, "██"))
 			case barCellPartial:
-				c := string(glyph)
-				row.WriteString(st.Render(c + c))
+				row.WriteString(colored(color, false, string(glyph)+string(glyph)))
 			case barCellPeak:
-				row.WriteString(markSt.Render("▔▔"))
+				row.WriteString(colored(fgDim, false, "▔▔"))
 			default:
 				row.WriteString("  ")
 			}
@@ -1417,17 +1413,17 @@ func (m model) lyricsText(w, rows int) string {
 			continue
 		}
 		text := m.ly.Lines[i].Text
-		st := faint // past lines
+		fg, bold := fgFaint, false // past lines
 		if i > cur {
-			st = lipgloss.NewStyle().Foreground(fgDim) // upcoming, slightly brighter
+			fg = fgDim // upcoming, slightly brighter
 		}
 		if m.ly.Synced && i == cur {
-			st = lipgloss.NewStyle().Foreground(accentHi).Bold(true)
+			fg, bold = accentHi, true
 			if text == "" {
 				text = "♪"
 			}
 		}
-		b.WriteString(pad(st.Render(" "+text), w) + "\n")
+		b.WriteString(pad(colored(fg, bold, " "+text), w) + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -1469,9 +1465,9 @@ func (m model) transportPanel(w int) string {
 	if !m.st.Playing {
 		icon = "▶"
 	}
-	dim := lipgloss.NewStyle().Foreground(fgDim)
-	faint := lipgloss.NewStyle().Foreground(fgFaint)
-	pink := lipgloss.NewStyle().Foreground(accentHi)
+	dim := func(s string) string { return colored(fgDim, false, s) }
+	faint := func(s string) string { return colored(fgFaint, false, s) }
+	pink := func(s string) string { return colored(accentHi, false, s) }
 
 	title, artist := m.st.Now.Title, m.st.Now.Artist
 	if title == "" {
@@ -1484,28 +1480,24 @@ func (m model) transportPanel(w int) string {
 	if m.note != "" {
 		hints = m.note + " "
 	}
-	l1 := pink.Render(" ▀▀ ") +
-		lipgloss.NewStyle().Foreground(fgBright).Bold(true).Render(title) +
-		faint.Render(" — "+artist)
+	l1 := pink(" ▀▀ ") + colored(fgBright, true, title) + faint(" — "+artist)
 	if album := m.st.Now.Album; album != "" {
-		l1 += faint.Render(" · " + album)
+		l1 += faint(" · " + album)
 	}
 	if m.audioInitializing() {
 		l1 = m.audioInitializingLine()
 	} else if m.loading != "" {
 		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-		l1 = pink.Render(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
-			dim.Render("loading ") +
-			lipgloss.NewStyle().Foreground(fgBright).Bold(true).Render(m.loading) +
-			dim.Render("…")
+		l1 = pink(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
+			dim("loading ") + colored(fgBright, true, m.loading) + dim("…")
 	}
 	// The hints share this row with the track title, so on a narrow terminal
 	// there may be no room for them. pad() truncates silently, which is how the
 	// old line lost its tail without anyone noticing; drop to the short form
 	// instead, and then to nothing, so whatever is shown is shown whole.
-	hints = fitHints(hints, w-lipgloss.Width(l1)-1)
-	r1 := faint.Render(hints)
-	line1 := l1 + strings.Repeat(" ", max(1, w-lipgloss.Width(l1)-lipgloss.Width(r1))) + r1
+	hints = fitHints(hints, w-width(l1)-1)
+	r1 := faint(hints)
+	line1 := l1 + strings.Repeat(" ", max(1, w-width(l1)-width(r1))) + r1
 
 	volSegs := (m.st.Volume + 9) / 17 // 0..6 segments
 	volSt := faint
@@ -1516,9 +1508,9 @@ func (m model) transportPanel(w int) string {
 	if m.st.Shuffle {
 		shuf = "on"
 	}
-	r2 := faint.Render(fmt.Sprintf("⇄ %s  ↻ %s  vol ", shuf, rep)) +
-		volSt.Render(strings.Repeat("▮", volSegs)+strings.Repeat("▯", 6-volSegs)) +
-		dim.Render(fmt.Sprintf(" %d%% ", m.st.Volume))
+	r2 := faint(fmt.Sprintf("⇄ %s  ↻ %s  vol ", shuf, rep)) +
+		volSt(strings.Repeat("▮", volSegs)+strings.Repeat("▯", 6-volSegs)) +
+		dim(fmt.Sprintf(" %d%% ", m.st.Volume))
 	times := fmtTime(m.st.Pos) + " "
 	timee := " " + fmtTime(m.st.Dur)
 	_, barW := m.progressGeometry(w)
@@ -1528,9 +1520,9 @@ func (m model) transportPanel(w int) string {
 	}
 	filled := int(frac * float64(barW))
 	bar := m.progressBar(barW, filled)
-	l2 := lipgloss.NewStyle().Foreground(accent).Render(" ▄▄ ") +
-		pink.Render(icon+" ") + dim.Render(times) + bar + dim.Render(timee)
-	line2 := l2 + strings.Repeat(" ", max(1, w-lipgloss.Width(l2)-lipgloss.Width(r2))) + r2
+	l2 := colored(accent, false, " ▄▄ ") +
+		pink(icon+" ") + dim(times) + bar + dim(timee)
+	line2 := l2 + strings.Repeat(" ", max(1, w-width(l2)-width(r2))) + r2
 	return pad(line1, w) + "\n" + pad(line2, w)
 }
 
@@ -1538,18 +1530,16 @@ func (m model) transportPanel(w int) string {
 // the rest as a flat rule. Falls back to a plain filled bar when the waveform
 // is disabled in the config.
 func (m model) progressBar(barW, filled int) string {
-	rest := lipgloss.NewStyle().Foreground(borderDim).
-		Render(strings.Repeat("─", max(0, barW-filled)))
+	rest := colored(borderDim, false, strings.Repeat("─", max(0, barW-filled)))
 	if !configBool(m.cfg, "visualizer.wave", true) {
-		return lipgloss.NewStyle().Foreground(pulse(accentHi, m.pulseAmount())).
-			Render(strings.Repeat("━", filled)) + rest
+		return colored(pulse(accentHi, m.pulseAmount()), false, strings.Repeat("━", filled)) + rest
 	}
 	steps := []rune("▁▂▃▄▅▆▇█")
-	st := lipgloss.NewStyle().Foreground(pulse(accentHi, m.pulseAmount()))
+	color := pulse(accentHi, m.pulseAmount())
 	var b strings.Builder
 	for c := 0; c < filled; c++ {
 		lvl := m.wv.column(c, barW)
-		b.WriteString(st.Render(string(steps[min(int(lvl*float64(len(steps))), len(steps)-1)])))
+		b.WriteString(colored(color, false, string(steps[min(int(lvl*float64(len(steps))), len(steps)-1)])))
 	}
 	return b.String() + rest
 }
@@ -1617,7 +1607,7 @@ func (m model) view() string {
 	left := panel(m.queueTitle(), m.queuePanel(lay.qw, lay.qh), lay.qw, lay.qh,
 		m.focus == focusQueue, m.pulsedAccent())
 	if lay.recH > 0 {
-		left = lipgloss.JoinVertical(lipgloss.Left, left,
+		left = stack(left,
 			panel(m.recentTitle(), m.recentPanel(lay.qw, lay.recH-2), lay.qw, lay.recH-2,
 				m.focus == focusRecent, m.pulsedAccent()))
 	}
@@ -1635,16 +1625,16 @@ func (m model) view() string {
 	}
 	viz := panel(vizTitle, vizBody, lay.vw, lay.vh-2, false, m.pulsedAccent())
 	lyr := panel("LYRICS", m.lyricsPanel(lay.vw, lay.lh), lay.vw, lay.lh, false, m.pulsedAccent())
-	right := lipgloss.JoinVertical(lipgloss.Left, viz, lyr)
-	top := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	top := beside(left, stack(viz, lyr))
 
 	tw := m.w - 2
-	transport := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(map[bool]lipgloss.Color{true: m.pulsedAccent(), false: borderDim}[m.focus == focusPlayer]).
-		Width(tw).Render(m.transportPanel(tw))
+	border := borderDim
+	if m.focus == focusPlayer {
+		border = m.pulsedAccent()
+	}
+	transport := box(m.transportPanel(tw), tw, 0, border)
 
-	frame := lipgloss.JoinVertical(lipgloss.Left, m.tabBar(), top, transport)
+	frame := stack(m.tabBar(), top, transport)
 	if m.searchOpen {
 		frame = overlayBlock(frame, m.searchDropdown(), lipgloss.Width(m.playerTab()), tabBarH)
 	}
