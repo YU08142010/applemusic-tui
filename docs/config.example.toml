@@ -33,9 +33,9 @@ wave  = true   # progress bar drawn as the played waveform
 # api_secret = ""
 
 [browser]
-# true runs Chrome with no window at all. A window still opens when you have to
-# sign in.
-headless = false
+# Chrome runs with no window at all. A window still opens when you have to sign
+# in. false keeps a normal window and moves it off screen instead.
+headless = true
 
 [playback]
 # true lets Apple Music append recommended tracks when the queue runs out (the

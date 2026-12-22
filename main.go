@@ -185,6 +185,9 @@ type model struct {
 	scrDone   bool          // already scrobbled this play
 
 	// search overlay
+	quitOpen bool // the "Quit amtui?" dialog
+	quitSel  int
+
 	searchOpen bool
 	sInput     bool
 	sQuery     string
@@ -302,7 +305,7 @@ var engineConnect = engine.Connect
 
 func (m model) connectCmd() tea.Cmd {
 	ch, autoplay := m.statusCh, configBool(m.cfg, "playback.autoplay", false)
-	headless := configBool(m.cfg, "browser.headless", false)
+	headless := configBool(m.cfg, "browser.headless", true)
 	return func() tea.Msg {
 		eng, err := engineConnect(autoplay, headless, func(s string) { ch <- s })
 		if err != nil {
@@ -736,6 +739,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen = false
 			return m, nil
 		}
+		if m.quitOpen {
+			return m.updateQuit(msg)
+		}
 		if m.acctOpen {
 			return m.updateAccount(msg)
 		}
@@ -775,7 +781,7 @@ func recentPanelHeight(topH int) int {
 
 // recentVisible reports whether the grid is on screen and therefore focusable.
 func (m model) recentVisible() bool {
-	return len(m.recent) > 0 && recentPanelHeight(m.h-4) > 0
+	return m.layout().recH > 0
 }
 
 func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -828,13 +834,13 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch msg.String() {
-	case "q", "ctrl+c":
-		m.closeVisualizerAsync()
-		m.mpris.Close()
-		if eng != nil {
-			eng.Close()
+	case "q":
+		if m.tooSmall() {
+			return m.quit() // there is no room to ask
 		}
-		return m, tea.Quit
+		m.quitOpen, m.quitSel = true, quitYes
+	case "ctrl+c":
+		return m.quit()
 	case "tab":
 		m.focus = (m.focus + 1) % 3
 		if m.focus == focusRecent && !m.recentVisible() {
@@ -875,11 +881,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.resetAudioInitialization()
 		return m, doCmd(eng.Reload)
 	case "/":
-		m.searchOpen, m.sInput = true, true
-		if strings.TrimSpace(m.sQuery) == "" {
-			m.sBusy, m.sTab, m.sSel = true, 0, 0 // open on recently played
-			return m, m.libraryCmd()
-		}
+		return m.openSearch()
 	case "j", "down":
 		switch m.focus {
 		case focusQueue:
@@ -1581,15 +1583,24 @@ func (m model) cover(img image.Image, cols, rows int) []string {
 }
 
 func (m model) View() string {
-	if m.gfx == nil {
-		return m.view()
+	if m.gfx != nil {
+		m.gfx.reset()
 	}
-	m.gfx.reset()
-	return m.gfx.paint(m.view())
+	v := m.view()
+	if m.quitOpen && !m.tooSmall() {
+		x, y := m.quitOrigin()
+		v = overlayBlock(v, m.quitDialog(), x, y)
+	}
+	if m.gfx != nil {
+		v = m.gfx.paint(v)
+	}
+	return v
 }
 
+func (m model) tooSmall() bool { return m.w < 70 || m.h < 22 }
+
 func (m model) view() string {
-	if m.w < 70 || m.h < 22 {
+	if m.tooSmall() {
 		return "\n  terminal too small — need at least 70×22\n"
 	}
 	if m.phase != phaseReady {
@@ -1600,9 +1611,6 @@ func (m model) view() string {
 	}
 	if m.acctOpen {
 		return m.accountView()
-	}
-	if m.searchOpen {
-		return m.searchView()
 	}
 	lay := m.layout()
 
@@ -1636,7 +1644,11 @@ func (m model) view() string {
 		BorderForeground(map[bool]lipgloss.Color{true: m.pulsedAccent(), false: borderDim}[m.focus == focusPlayer]).
 		Width(tw).Render(m.transportPanel(tw))
 
-	return lipgloss.JoinVertical(lipgloss.Left, top, transport)
+	frame := lipgloss.JoinVertical(lipgloss.Left, m.tabBar(), top, transport)
+	if m.searchOpen {
+		frame = overlayBlock(frame, m.searchDropdown(), lipgloss.Width(m.playerTab()), tabBarH)
+	}
+	return frame
 }
 
 // version is stamped at build time with -ldflags "-X main.version=...".

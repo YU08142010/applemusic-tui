@@ -87,7 +87,7 @@ through the system mixer (the web player serves AAC 256; no lossless).
   Widevine plugin (e.g. `chromium-widevine` on the AUR)
 - **Linux** with `pipewire-pulse` (or plain PulseAudio) for the live visualizer
 
-> Designed for Arch and Ubuntu. On Hyprland the browser window is auto-hidden
+> Designed for Arch and Ubuntu. With `headless = false` on Hyprland, the window is hidden
 > into a special workspace (Wayland forbids offscreen positioning); other
 > Wayland compositors may leave the window visible.
 
@@ -139,8 +139,8 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | `v` | Cycle visualizer: bars → torus → sphere |
 | `t` | Cycle color theme |
 | `R` | Reload the web player if it wedges |
-| `/` | Open search |
-| `q` / `Ctrl+C` | Quit |
+| `/` | Type in the search box at the top (or click it); results drop down over the player, `Esc` closes them |
+| `q` / `Ctrl+C` | Quit: `q` asks first, `Ctrl+C` quits at once |
 
 ### Mouse
 
@@ -229,9 +229,9 @@ images. Elsewhere they are half-block characters. To force the latter, set
 
 ## Headless browser
 
-By default the player's Chrome window is moved out of sight. To run it with no
-window at all, set `headless = true` under `[browser]` in the config. A window
-still opens when you have to sign in.
+The player's Chrome runs with no window at all. A window still opens when you
+have to sign in. To use a normal window moved out of sight instead, set
+`headless = false` under `[browser]` in the config.
 
 ## Lyrics
 

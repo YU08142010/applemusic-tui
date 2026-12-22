@@ -15,7 +15,7 @@ import (
 // from progressGeometry, so a click cannot land where the bar is not drawn.
 
 type layout struct {
-	topH   int // rows above the transport
+	topH   int // rows between the tab bar and the transport
 	leftW  int // full width of the queue column, borders included
 	rightW int
 	qw, qh int // queue panel content size
@@ -25,7 +25,7 @@ type layout struct {
 }
 
 func (m model) layout() layout {
-	l := layout{topH: m.h - 4}
+	l := layout{topH: m.h - 4 - tabBarH}
 	l.leftW = m.w * 42 / 100
 	l.rightW = m.w - l.leftW
 	l.qw = l.leftW - 2
@@ -43,11 +43,11 @@ func (m model) layout() layout {
 // screen row the first of them is drawn on. panel() spends one row on the
 // border and one on its title before the body starts.
 func (l layout) queueRows() int { return l.qh - 1 }
-func (l layout) queueTop() int  { return 2 }
+func (l layout) queueTop() int  { return tabBarH + 2 }
 
 // recentTop is the screen row the cover grid starts on, directly below the
 // queue box.
-func (l layout) recentTop() int { return l.qh + 2 + 2 }
+func (l layout) recentTop() int { return tabBarH + l.qh + 2 + 2 }
 
 // progressGeometry returns the column the progress bar starts at within the
 // transport's content, and its width. transportPanel lays the second line out
@@ -96,14 +96,37 @@ func (m model) recentTileAt(x, panelW int) int {
 }
 
 func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.phase != phaseReady || m.helpOpen || m.acctOpen || m.searchOpen {
+	if m.phase != phaseReady || m.helpOpen || m.acctOpen {
 		return m, nil
+	}
+	if m.quitOpen {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			return m.clickQuit(msg.X, msg.Y)
+		}
+		return m, nil
+	}
+	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+		switch m.tabAt(msg.X, msg.Y) {
+		case tabSearch:
+			m.eqOpen = false
+			if m.searchOpen {
+				m.sInput = true
+				return m, nil
+			}
+			return m.openSearch()
+		case tabPlayer:
+			m.searchOpen = false
+			return m, nil
+		}
+	}
+	if m.searchOpen {
+		return m.searchMouse(msg)
 	}
 	lay := m.layout()
 	inQueue := msg.X < lay.leftW && msg.Y >= lay.queueTop() &&
 		msg.Y < lay.queueTop()+lay.queueRows()
 	inRecent := lay.recH > 0 && msg.X < lay.leftW &&
-		msg.Y >= lay.recentTop() && msg.Y < lay.topH
+		msg.Y >= lay.recentTop() && msg.Y < tabBarH+lay.topH
 
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:

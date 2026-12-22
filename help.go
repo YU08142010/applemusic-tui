@@ -79,7 +79,7 @@ var helpSections = []helpSection{
 		{"?", "this help"},
 		{"a", "account, sign out"},
 		{"R", "reload web player"},
-		{"q / ctrl+c", "quit"},
+		{"q", "quit (asks first)"},
 	}},
 }
 

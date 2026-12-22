@@ -53,17 +53,8 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.sBusy = true // empty query = reload library
 			return m, m.libraryCmd()
-		} else if m.sSel < len(list) {
-			if m.audioInitializing() {
-				m.note, m.noteAt = audioInitializingText, m.t
-				return m, nil
-			}
-			kind, id, title := list[m.sSel].Kind, list[m.sSel].ID, list[m.sSel].Title
-			m.searchOpen = false
-			m.loading, m.loadSnap, m.loadStart = title, snap(m.st), m.t
-			m.loadHideQueue = true // the whole queue is being replaced
-			m.beginAudioInitialization()
-			return m, doCmd(func() error { return eng.Play(kind, id) })
+		} else {
+			return m.playResult(m.sSel)
 		}
 	case "tab":
 		m.sTab, m.sSel = (m.sTab+1)%4, 0
@@ -116,29 +107,39 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	default:
 		if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
-			m.sInput = true // typing anywhere returns focus to the input
-			m.sQuery += string(msg.Runes)
-			if msg.Type == tea.KeySpace {
-				m.sQuery += " "
-			}
+			m.sInput = true               // typing anywhere returns focus to the input
+			m.sQuery += string(msg.Runes) // a space arrives as a rune too
 		}
 	}
 	return m, nil
 }
 
-func (m model) searchView() string {
-	bw := min(84, m.w-8)
-	iw := bw - 2 // inner width
+// searchRows is how many results fit under the box without covering the
+// transport.
+func (m model) searchRows() int { return max(1, min(12, m.h-13)) }
+
+// searchStart is the first result shown: the list scrolls with the selection.
+func (m model) searchStart() int {
+	if m.sInput {
+		return 0
+	}
+	return max(0, min(m.sSel-m.searchRows()+1, len(m.curList())-m.searchRows()))
+}
+
+// Rows of the dropdown, counted from its border, for the mouse.
+const (
+	dropTabsRow    = 1
+	dropResultsRow = 3
+	dropTabSep     = "  ·  "
+)
+
+// searchDropdown is the panel under the search box: categories, results, hint.
+func (m model) searchDropdown() string {
+	iw := m.searchWidth() - 2
 
 	pink := lipgloss.NewStyle().Foreground(accentHi)
 	dim := lipgloss.NewStyle().Foreground(fgDim)
 	faint := lipgloss.NewStyle().Foreground(fgFaint)
-
-	cursor := " "
-	if m.sInput {
-		cursor = pink.Render("▊")
-	}
-	input := pink.Render(" / ") + lipgloss.NewStyle().Foreground(fgBright).Render(m.sQuery) + cursor
 
 	var tabs []string
 	for i, name := range tabNames {
@@ -148,20 +149,19 @@ func (m model) searchView() string {
 		}
 		tabs = append(tabs, st.Render(name))
 	}
-	tabLine := " " + strings.Join(tabs, faint.Render("  ·  "))
+	lines := []string{" " + strings.Join(tabs, faint.Render(dropTabSep)), ""}
 
-	rows := min(12, m.h-12)
 	list := m.curList()
-	var body []string
 	switch {
 	case m.sBusy:
-		body = append(body, dim.Render(" searching…"))
+		lines = append(lines, dim.Render(" searching…"))
 	case len(list) == 0 && strings.TrimSpace(m.sQuery) != "":
-		body = append(body, faint.Render(" no results — enter to search"))
+		lines = append(lines, faint.Render(" no results — enter to search"))
 	case len(list) == 0:
-		body = append(body, faint.Render(" your library — albums & playlists tabs · type to search the catalog"))
+		lines = append(lines, faint.Render(" type to search the catalog"))
 	default:
-		for i := 0; i < min(rows, len(list)); i++ {
+		start := m.searchStart()
+		for i := start; i < min(start+m.searchRows(), len(list)); i++ {
 			tr := list[i]
 			line := dim.Render(" "+tr.Title) + faint.Render(" — "+tr.Artist)
 			if tr.Duration > 0 {
@@ -170,19 +170,78 @@ func (m model) searchView() string {
 			if !m.sInput && i == m.sSel {
 				line = lipgloss.NewStyle().Background(selBg).Render(pad(pink.Render(" ")+line, iw))
 			}
-			body = append(body, pad(line, iw))
+			lines = append(lines, line)
 		}
 	}
-	hint := faint.Render(" ↵ play/search · ↑↓ list · a queue · A next · tab category · esc close")
+	hint := faint.Render(" ↵ play · ↑↓ · a queue · A next · tab · esc")
 	if m.note != "" {
 		hint = dim.Render(" " + m.note)
 	}
-
-	content := pad(input, iw) + "\n" + pad(tabLine, iw) + "\n\n" +
-		strings.Join(body, "\n") + "\n\n" + pad(hint, iw)
-	box := lipgloss.NewStyle().
+	lines = append(lines, "", hint)
+	for i := range lines {
+		lines[i] = pad(lines[i], iw)
+	}
+	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).BorderForeground(accent).
-		Width(iw).Render(content)
-	title := pink.Bold(true).Render("SEARCH APPLE MUSIC")
-	return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, title+"\n"+box)
+		Render(strings.Join(lines, "\n"))
+}
+
+// playResult replaces the queue with the chosen result and closes the search.
+func (m model) playResult(i int) (tea.Model, tea.Cmd) {
+	list := m.curList()
+	if i < 0 || i >= len(list) {
+		return m, nil
+	}
+	if m.audioInitializing() {
+		m.note, m.noteAt = audioInitializingText, m.t
+		return m, nil
+	}
+	eng := m.eng
+	kind, id, title := list[i].Kind, list[i].ID, list[i].Title
+	m.searchOpen = false
+	m.loading, m.loadSnap, m.loadStart = title, snap(m.st), m.t
+	m.loadHideQueue = true // the whole queue is being replaced
+	m.beginAudioInitialization()
+	return m, doCmd(func() error { return eng.Play(kind, id) })
+}
+
+// searchMouse handles the pointer while the dropdown is open.
+func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if msg.Action != tea.MouseActionPress {
+		return m, nil
+	}
+	x := msg.X - lipgloss.Width(m.playerTab()) - 1 // inside the border
+	row := msg.Y - tabBarH
+	height := lipgloss.Height(m.searchDropdown())
+	inside := x >= 0 && x < m.searchWidth()-2 && row >= 0 && row < height
+
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		if inside {
+			m.sInput, m.sSel = false, max(m.sSel-1, 0)
+		}
+	case tea.MouseButtonWheelDown:
+		if inside {
+			m.sInput, m.sSel = false, min(m.sSel+1, max(0, len(m.curList())-1))
+		}
+	case tea.MouseButtonLeft:
+		switch {
+		case !inside:
+			m.searchOpen = false
+		case row == dropTabsRow:
+			at := 1
+			for i, name := range tabNames {
+				if x >= at && x < at+len(name) {
+					m.sTab, m.sSel = i, 0
+				}
+				at += len(name) + lipgloss.Width(dropTabSep)
+			}
+		case row >= dropResultsRow && !m.sBusy:
+			i := m.searchStart() + row - dropResultsRow
+			if i < m.searchStart()+m.searchRows() {
+				return m.playResult(i)
+			}
+		}
+	}
+	return m, nil
 }

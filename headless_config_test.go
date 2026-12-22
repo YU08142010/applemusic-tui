@@ -15,11 +15,11 @@ func TestConnectPassesTheHeadlessSetting(t *testing.T) {
 		got = append(got, headless)
 		return nil, errors.New("stub")
 	}
-	for _, cfg := range []map[string]string{{}, {"browser.headless": "true"}} {
+	for _, cfg := range []map[string]string{{}, {"browser.headless": "false"}} {
 		m := model{cfg: cfg, statusCh: make(chan string, 1)}
 		m.connectCmd()()
 	}
-	if len(got) != 2 || got[0] || !got[1] {
-		t.Fatalf("headless = %v, want [false true]", got)
+	if len(got) != 2 || !got[0] || got[1] {
+		t.Fatalf("headless = %v, want [true false]", got)
 	}
 }
