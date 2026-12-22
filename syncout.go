@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"os"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 )
 
@@ -15,12 +17,26 @@ var _ term.File = syncOutput{}
 // frame in one call; terminals without the mode ignore it.
 //
 // The file is a named field so that no *os.File method can bypass Write.
-type syncOutput struct{ f *os.File }
+//
+// It also places the cursor after each frame, see ime.go.
+type syncOutput struct {
+	f      *os.File
+	cursor *cursor
+}
 
 func (s syncOutput) Write(p []byte) (int, error) {
 	const begin, end = "\x1b[?2026h", "\x1b[?2026l"
-	buf := make([]byte, 0, len(begin)+len(p)+len(end))
-	buf = append(append(append(buf, begin...), p...), end...)
+	buf := []byte(begin)
+	// A frame starts at the top of the screen. Other writes are left alone.
+	if bytes.HasPrefix(p, []byte(ansi.CursorHomePosition)) {
+		buf = append(append(buf, ansi.HideCursor...), p...)
+		if on, x, y := s.cursor.get(); on {
+			buf = append(append(buf, ansi.CursorPosition(x+1, y+1)...), ansi.ShowCursor...)
+		}
+	} else {
+		buf = append(buf, p...)
+	}
+	buf = append(buf, end...)
 	if _, err := s.f.Write(buf); err != nil {
 		return 0, err
 	}

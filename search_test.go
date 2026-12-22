@@ -76,7 +76,7 @@ func TestSearchBoxIsWideAndTakesText(t *testing.T) {
 		t.Fatalf("query = %q, quit dialog %t", m.sQuery, m.quitOpen)
 	}
 	rows := strings.Split(m.View(), "\n")
-	if !strings.Contains(rows[1], "ab q▊") {
+	if !strings.Contains(rows[1], "/ ab q") {
 		t.Fatalf("the text is not in the box: %q", rows[1])
 	}
 	if w := lipgloss.Width(strings.TrimRight(rows[0], " ")); w < 70 {
@@ -84,7 +84,7 @@ func TestSearchBoxIsWideAndTakesText(t *testing.T) {
 	}
 	m.sQuery = strings.Repeat("長い", 80) + "END"
 	row := strings.Split(m.View(), "\n")[1]
-	if !strings.Contains(row, "END▊") || lipgloss.Width(row) > 100 {
+	if !strings.Contains(row, "END ") || lipgloss.Width(row) > 100 {
 		t.Fatalf("a long query must show its end inside the box: %q", row)
 	}
 }

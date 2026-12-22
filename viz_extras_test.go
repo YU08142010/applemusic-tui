@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/YU08142010/applemusic-tui/engine"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestPeakHoldRisesInstantlyAndDecays(t *testing.T) {
@@ -70,51 +71,13 @@ func TestSimulatedBandsCollapseWhenPaused(t *testing.T) {
 	}
 }
 
-func TestWaveRecordsAtTheRightBucket(t *testing.T) {
-	var w wave
-	w.record(0.0, 0.5)
-	if w.samples[0] != 0.5 {
-		t.Errorf("samples[0] = %.2f, want 0.50", w.samples[0])
-	}
-	w.record(1.0, 0.7) // frac 1.0 must clamp into the last bucket, not overflow
-	if w.samples[waveBuckets-1] != 0.7 {
-		t.Errorf("samples[last] = %.2f, want 0.70", w.samples[waveBuckets-1])
-	}
-	w.record(0.5, 0.3)
-	if w.samples[waveBuckets/2] != 0.3 {
-		t.Errorf("samples[mid] = %.2f, want 0.30", w.samples[waveBuckets/2])
-	}
-}
-
-func TestWaveKeepsThePeakPerBucket(t *testing.T) {
-	var w wave
-	w.record(0.25, 0.4)
-	w.record(0.25, 0.9)
-	w.record(0.25, 0.2)
-	if w.samples[waveBuckets/4] != 0.9 {
-		t.Errorf("bucket = %.2f, want the peak 0.90", w.samples[waveBuckets/4])
-	}
-}
-
-func TestWaveResetClears(t *testing.T) {
-	var w wave
-	w.record(0.5, 0.8)
-	w.reset()
-	for i, v := range w.samples {
-		if v != 0 {
-			t.Fatalf("samples[%d] = %.2f after reset, want 0", i, v)
+// Its shape depends on nothing but how far the track has played.
+func TestProgressBarIsOneEvenBar(t *testing.T) {
+	m := model{}
+	for _, filled := range []int{0, 7, 20} {
+		if got := ansi.Strip(m.progressBar(20, filled)); got != strings.Repeat("▅", 20) {
+			t.Errorf("progressBar(20, %d) = %q", filled, got)
 		}
-	}
-}
-
-func TestWaveColumnAggregatesRange(t *testing.T) {
-	var w wave
-	w.record(0.0, 0.2)
-	w.record(0.01, 0.6)
-	// The first of 10 columns spans buckets 0..waveBuckets/10, so it must
-	// report the peak of both samples.
-	if got := w.column(0, 10); got != 0.6 {
-		t.Errorf("column(0,10) = %.2f, want 0.60", got)
 	}
 }
 

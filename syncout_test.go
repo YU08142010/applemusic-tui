@@ -15,7 +15,7 @@ func TestSyncOutputHoldsTheScreenUntilAWriteIsComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out term.File = syncOutput{w} // Bubble Tea needs a terminal file, not just a writer
+	var out term.File = syncOutput{f: w} // Bubble Tea needs a terminal file, not just a writer
 
 	if n, err := out.Write([]byte("frame")); n != 5 || err != nil {
 		t.Fatalf("Write = %d, %v", n, err)

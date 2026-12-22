@@ -70,8 +70,8 @@ func TestInitializingMessageIsRendered(t *testing.T) {
 		},
 	}
 
-	if got := m.View(); strings.Count(got, "initializing Apple Music audio") < 2 {
-		t.Fatalf("View() should contain the initialization message in queue and transport:\n%s", got)
+	if got := m.View(); strings.Count(got, "initializing Apple Music audio") != 1 {
+		t.Fatalf("View() should contain the initialization message in the transport bar alone:\n%s", got)
 	}
 }
 

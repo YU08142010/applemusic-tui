@@ -96,6 +96,12 @@ func (m model) recentTileAt(x, panelW int) int {
 }
 
 func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.configDialogOpen() {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			return m.clickConfigDialog(msg.X, msg.Y)
+		}
+		return m, nil
+	}
 	if m.phase != phaseReady || m.helpOpen || m.acctOpen {
 		return m, nil
 	}

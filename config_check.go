@@ -1,0 +1,113 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type configKind int
+
+const (
+	kindString configKind = iota
+	kindTheme
+	kindColor
+	kindBool
+	kindInt
+)
+
+// configSetting is one setting amtui reads. def is what a wrong value of a
+// switch or number gives way to.
+type configSetting struct {
+	kind configKind
+	def  string
+}
+
+// configKeys is every setting amtui reads. Add new ones here and to
+// docs/config.example.toml.
+var configKeys = map[string]configSetting{
+	"theme.name":   {kind: kindTheme},
+	"theme.accent": {kind: kindColor}, "theme.accent_hi": {kind: kindColor}, "theme.accent_lo": {kind: kindColor},
+	"theme.fg_bright": {kind: kindColor}, "theme.fg_dim": {kind: kindColor}, "theme.fg_faint": {kind: kindColor},
+	"theme.border_dim": {kind: kindColor}, "theme.sel_bg": {kind: kindColor},
+	"visualizer.peaks": {kindBool, "true"}, "visualizer.pulse": {kindBool, "true"},
+	"browser.headless":  {kindBool, "true"},
+	"playback.autoplay": {kindBool, "false"},
+	"artwork.enabled":   {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
+	"artwork.min_lyrics_width": {kindInt, "30"},
+	"lastfm.api_key":           {kind: kindString}, "lastfm.api_secret": {kind: kindString},
+}
+
+var hexColorValue = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+// configMistake is a line of the config that does not do what it says.
+type configMistake struct {
+	line    int
+	text    string // the line without its comment
+	problem string // what is wrong, and what happens instead
+}
+
+// configMistakes lists the mistakes in the config, in the file's order. Of a
+// setting given twice only the last counts, as it does when read.
+func configMistakes(r io.Reader) []configMistake {
+	found := map[string]configMistake{}
+	scanConfig(r, func(key, value string, line int, text string) {
+		delete(found, key)
+		if problem := configProblem(key, value); problem != "" {
+			found[key] = configMistake{line, text, problem}
+		}
+	})
+	var out []configMistake
+	for _, m := range found {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, func(a, b configMistake) int { return a.line - b.line })
+	return out
+}
+
+// loadConfigMistakes is configMistakes for the file loadConfig reads.
+func loadConfigMistakes() []configMistake {
+	d := configDir()
+	if d == "" {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(d, "config.toml"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	return configMistakes(f)
+}
+
+func configProblem(key, value string) string {
+	setting, known := configKeys[key]
+	if !known {
+		if section, _, ok := strings.Cut(key, "."); ok {
+			return "unknown setting in [" + section + "], ignored"
+		}
+		return "unknown setting, ignored"
+	}
+	switch setting.kind {
+	case kindTheme:
+		if value != "" && value != "system" && themeByName(value) == nil {
+			return "unknown theme, using " + themes[0].name
+		}
+	case kindColor:
+		if value != "" && !hexColorValue.MatchString(value) {
+			return "not a #RRGGBB color, using the theme's"
+		}
+	case kindBool:
+		if _, err := strconv.ParseBool(value); err != nil {
+			return "not true or false, using " + setting.def
+		}
+	case kindInt:
+		if _, err := strconv.Atoi(value); err != nil {
+			return "not a number, using " + setting.def
+		}
+	}
+	return ""
+}

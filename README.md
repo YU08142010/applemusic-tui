@@ -49,10 +49,10 @@ player through MusicKit:
 - **MPRIS** — media keys, panel widgets, lock screens and `playerctl`
   drive it like any desktop player. Appears automatically when there is a
   session bus.
-- **Themes** — six built-in palettes cycled with `t`, overridable per color in
-  a config file, plus an `auto` mode that pulls the accent from the artwork.
+- **Themes** — built-in palettes picked in a config file, or the colors your system already uses, overridable per
+  color there, plus an `auto` mode that pulls the accent from the artwork.
 - **Transport** — play/pause, next/prev, seek, system volume, shuffle, repeat, and a
-  progress bar drawn as the waveform of what you have already heard.
+  progress bar.
 - **10-band equalizer** — real Web Audio filters on the playback chain, `Q` to
   swap the visualizer for it, presets cycled with `P`, gains persisted across
   runs.
@@ -138,7 +138,6 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | `r` | Cycle repeat mode |
 | `?` | Show every key |
 | `v` | Cycle visualizer: bars → torus → sphere |
-| `t` | Cycle color theme |
 | `R` | Reload the web player if it wedges |
 | `/` | Type in the search box at the top (or click it); results drop down over the player, `Esc` closes them |
 | `q` / `Ctrl+C` | Quit: `q` asks first, `Ctrl+C` quits at once |
@@ -228,8 +227,8 @@ end does not count as a play.
 ## Album art
 
 On a terminal with sixel support, such as foot, covers are drawn as real
-images. Elsewhere they are half-block characters. To force the latter, set
-`sixel = false` under `[artwork]` in the config.
+images. Elsewhere they are half-block characters. To have that mosaic everywhere,
+set `mosaic = true` under `[artwork]` in the config.
 
 ## Headless browser
 
@@ -255,18 +254,29 @@ autoplay = true
 
 ## Themes
 
-Six built-in themes: `apple` (default), `catppuccin`, `gruvbox`, `nord`, `mono`
-and `auto`. Press `t` to cycle them; the choice is remembered in
-`~/.config/amtui/theme`.
+Themes: `apple` (default), `catppuccin`, `gruvbox`, `nord`, `mono`,
+`tokyonight`, `rose-pine`, `everforest`, `kanagawa`, `dracula`, `system` and
+`auto`. Pick one in `~/.config/amtui/config.toml` and
+restart:
+
+```toml
+[theme]
+name = "tokyonight"
+```
+
+`system` takes the colors in use when amtui starts: those of the Omarchy theme,
+or, without Omarchy, the terminal's text, background and blue.
 
 `auto` takes its accent from the dominant color of the current track's album
 art. Only the accent changes — background and text stay neutral, so no cover can
 make the interface unreadable.
 
-To pick a theme up front or override individual colors, copy
-[`docs/config.example.toml`](docs/config.example.toml) to
-`~/.config/amtui/config.toml`. The same file switches the peak markers, the bass
-pulse, the waveform progress bar and the album art on or off.
+A mistake in the file (an unknown theme or setting, or a value of the wrong
+form) is listed in a box at start, with its line number.
+
+To override individual colors, edit the same file. It also switches the peak
+markers, the bass pulse and the album art on or off. amtui creates it on first start, as a copy of
+[`docs/config.example.toml`](docs/config.example.toml).
 
 ## Configuration
 

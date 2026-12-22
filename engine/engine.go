@@ -519,8 +519,8 @@ func (e *Engine) State() (State, error) {
 // PlayPause pauses via MusicKit's player (PlayActivity must see pause),
 // then resumes through the ladder in playPauseJS.
 func (e *Engine) PlayPause() error     { return e.do(playPauseJS) }
-func (e *Engine) Next() error          { return e.do(nextJS) }
-func (e *Engine) Prev() error          { return e.do(prevJS) }
+func (e *Engine) Next() error          { return e.do(fmt.Sprintf(skipJS, 1)) }
+func (e *Engine) Prev() error          { return e.do(fmt.Sprintf(skipJS, -1)) }
 func (e *Engine) ToggleShuffle() error { return e.do(shuffleJS) }
 func (e *Engine) CycleRepeat() error   { return e.do(repeatJS) }
 func (e *Engine) JumpTo(i int) error   { return e.do(fmt.Sprintf(jumpJS, i)) }

@@ -29,7 +29,7 @@ const (
 	visualizerFrameFreshness  = 400 * time.Millisecond
 )
 
-// The live palette. Mutable because themes swap it at runtime; safe because
+// The live palette. Mutable because the auto theme swaps it at runtime; safe because
 // Bubble Tea runs Update and View on one goroutine.
 var (
 	accent    lipgloss.Color
@@ -103,18 +103,20 @@ type model struct {
 	phase  phase
 	status string
 	note   string
-	noteAt float64 // m.t when the note was set; expires after 6s
-	eng    *engine.Engine
-	st     engine.State
-	focus  int // 0 queue, 1 recent, 2 player
-	selIdx int
+	// what is wrong in config.toml, until the box listing it is closed
+	mistakes []configMistake
+	noteAt   float64 // m.t when the note was set; expires after 6s
+	eng      *engine.Engine
+	st       engine.State
+	focus    int // 0 queue, 1 recent, 2 player
+	selIdx   int
 
 	// recently played, shown as a cover grid under the queue
 	recent    []engine.Track
 	recentSel int
 	tileArt   map[string]image.Image // cover per recent entry, nil once fetched and empty
 
-	themeName string            // active theme, persisted across runs
+	themeName string            // active theme, from config.toml
 	cfg       map[string]string // parsed config.toml, read once at startup
 
 	statusCh chan string
@@ -159,7 +161,6 @@ type model struct {
 	orbWobble   float64     // torus tilt oscillation
 	orbKick     float64     // 0..1 beat strength, spikes on a bass hit
 	orbKickBase float64     // running average the kick is measured against
-	wv          wave        // recorded loudness across the current track
 
 	helpOpen bool // the ? overlay; any key dismisses it
 
@@ -186,6 +187,9 @@ type model struct {
 	scrDone   bool          // already scrobbled this play
 
 	// search overlay
+	// a skip shown here that the player has not reported yet
+	skipping bool
+	skipAt   float64
 	// a seek the player has not reported reaching yet
 	seeking bool
 	seekPos time.Duration
@@ -202,6 +206,7 @@ type model struct {
 
 	searchOpen bool
 	sInput     bool
+	cursor     *cursor // where the terminal's cursor goes, for input methods
 	sQuery     string
 	sTab, sSel int
 	sBusy      bool
@@ -380,9 +385,25 @@ func snap(st engine.State) string {
 func (m model) seek(pos time.Duration) (model, tea.Cmd) {
 	m.st.Pos = pos
 	m.seeking, m.seekPos, m.seekAt = true, pos, m.t
-	m.wv.reset() // the recorded waveform no longer matches the new position
 	eng := m.eng
 	return m, doCmd(func() error { return eng.SeekTo(pos) })
+}
+
+// skip asks the player for the next or previous track, and shows it at once
+// where the queue says which that is.
+func (m model) skip(step int, call func() error) (model, tea.Cmd) {
+	q := m.st.Queue
+	i := m.st.QueuePos + step
+	if m.st.Repeat == 2 && len(q) > 0 {
+		i = (i + len(q)) % len(q)
+	}
+	if m.st.Repeat != 1 && i >= 0 && i < len(q) {
+		m.st.QueuePos, m.st.Now = i, q[i]
+		m.st.Pos, m.st.Dur = 0, q[i].Duration
+		m.seeking = false
+		m.skipping, m.skipAt = true, m.t
+	}
+	return m, doCmd(call)
 }
 
 func doCmd(f func() error) tea.Cmd {
@@ -537,9 +558,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		decayPeaks(&m.vizPeaks, m.vizBands)
 		m.orbKickBase, m.orbKick = bassKick(m.orbKickBase, m.orbKick, bassLevel(m.vizBands))
 		m.orbSpin, m.orbWobble = orbAdvance(m.orbSpin, m.orbWobble, m.orbKick)
-		if m.st.Dur > 0 && m.st.Playing {
-			m.wv.record(float64(m.st.Pos)/float64(m.st.Dur), bandsLevel(m.vizBands))
-		}
 		scrobble := m.advanceScrobble(time.Second / 30)
 		cmds := []tea.Cmd{tick()}
 		if visualizerClose != nil {
@@ -627,6 +645,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil {
 			wasInitializing := m.st.Initializing
 			newSt := msg.st
+			if m.skipping {
+				// a poll already under way still names the track being left
+				if newSt.QueuePos == m.st.QueuePos || len(newSt.Queue) != len(m.st.Queue) || m.t-m.skipAt > 2 {
+					m.skipping = false
+				} else {
+					newSt.QueuePos, newSt.Now = m.st.QueuePos, m.st.Now
+					newSt.Pos, newSt.Dur = m.st.Pos, m.st.Dur
+				}
+			}
 			// keep the optimistic clock for small drift: the polled position
 			// lags by up to the poll interval and would flick lyrics back
 			if m.seeking {
@@ -696,7 +723,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmd = fetchLyricsCmd(src, id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
 			}
 			if id := m.st.Now.ID; id != "" && id != m.artFor {
-				m.wv.reset()
 				m.artFor, m.art = id, nil
 				if cached, ok := m.artCache.get(id); ok {
 					m.art = cached
@@ -776,6 +802,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
 	case tea.KeyMsg:
+		if m.configDialogOpen() && msg.String() != "ctrl+c" {
+			return m.updateConfigDialog(msg)
+		}
 		// Any key dismisses help, and that key does nothing else — reading the
 		// list should never fire the command you were looking up.
 		if m.helpOpen {
@@ -893,9 +922,9 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.st.Playing = !m.st.Playing
 		return m, doCmd(eng.PlayPause)
 	case "n":
-		return m, doCmd(eng.Next)
+		return m.skip(1, eng.Next)
 	case "p":
-		return m, doCmd(eng.Prev)
+		return m.skip(-1, eng.Prev)
 	case "s":
 		return m, doCmd(eng.ToggleShuffle)
 	case "r":
@@ -911,13 +940,6 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.note, m.noteAt = "visualizer · "+vizModeName(m.vizMode), m.t
 	case "Q":
 		m.eqOpen = true
-	case "t":
-		next := nextTheme(m.themeName)
-		m.themeName = next.name
-		applyTheme(next)
-		saveThemeName(next.name)
-		m.applyAutoTheme()
-		m.note, m.noteAt = "theme · "+next.name, m.t
 	case "R": // reload the web player when it wedges
 		m.note, m.noteAt = "reloading engine…", m.t
 		m.lyFor = ""
@@ -1014,9 +1036,6 @@ func panel(title, body string, w, h int, focused bool, accentNow lipgloss.Color)
 func (m model) queuePanel(w, h int) string {
 	var b strings.Builder
 	rows := h - 1
-	if m.audioInitializing() {
-		return centeredRows(m.audioInitializingLine(), w, rows)
-	}
 	if m.loading != "" && m.loadHideQueue {
 		sp := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 		line := lipgloss.NewStyle().Foreground(accentHi).Render(" "+string(sp[int(m.t*12)%len(sp)])+" ") +
@@ -1194,43 +1213,6 @@ func decayPeaks(peaks *[32]float64, bands [32]float64) {
 	}
 }
 
-// waveBuckets is the resolution of the recorded waveform. Wider than any
-// realistic progress bar, so a resize never loses detail.
-const waveBuckets = 240
-
-// wave records the audio level at each point of the track as it plays, so the
-// progress bar can show the shape of what was already heard.
-type wave struct {
-	samples [waveBuckets]float64
-}
-
-// record stores level at position frac (0..1), keeping the loudest value seen
-// in that bucket.
-func (w *wave) record(frac, level float64) {
-	i := int(frac * waveBuckets)
-	i = min(max(i, 0), waveBuckets-1)
-	if level > w.samples[i] {
-		w.samples[i] = level
-	}
-}
-
-func (w *wave) reset() { w.samples = [waveBuckets]float64{} }
-
-// column returns the peak level for column col of a bar cols wide.
-func (w *wave) column(col, cols int) float64 {
-	if cols <= 0 {
-		return 0
-	}
-	start := col * waveBuckets / cols
-	end := (col + 1) * waveBuckets / cols
-	end = min(max(end, start+1), waveBuckets)
-	peak := 0.0
-	for _, v := range w.samples[start:end] {
-		peak = max(peak, v)
-	}
-	return peak
-}
-
 // bandsLevel is the overall loudness: the mean of all bands.
 func bandsLevel(bands [32]float64) float64 {
 	sum := 0.0
@@ -1260,7 +1242,7 @@ func (m model) pulseAmount() float64 {
 func (m model) pulsedAccent() lipgloss.Color { return pulse(accent, m.pulseAmount()) }
 
 // simulatedBands is the fallback animation, moved out of vizPanel so the peak
-// markers and the waveform see the same values in live and simulated modes.
+// markers see the same values in live and simulated modes.
 func simulatedBands(t float64, playing bool) [32]float64 {
 	var bands [32]float64
 	for i := range bands {
@@ -1559,22 +1541,11 @@ func (m model) transportPanel(w int) string {
 	return pad(line1, w) + "\n" + pad(line2, w)
 }
 
-// progressBar draws the played part of the track as the recorded waveform and
-// the rest as a flat rule. Falls back to a plain filled bar when the waveform
-// is disabled in the config.
+// progressBar draws one even bar, the played part of it in the accent color.
 func (m model) progressBar(barW, filled int) string {
-	rest := colored(borderDim, false, strings.Repeat("─", max(0, barW-filled)))
-	if !configBool(m.cfg, "visualizer.wave", true) {
-		return colored(pulse(accentHi, m.pulseAmount()), false, strings.Repeat("━", filled)) + rest
-	}
-	steps := []rune("▁▂▃▄▅▆▇█")
-	color := pulse(accentHi, m.pulseAmount())
-	var b strings.Builder
-	for c := 0; c < filled; c++ {
-		lvl := m.wv.column(c, barW)
-		b.WriteString(colored(color, false, string(steps[min(int(lvl*float64(len(steps))), len(steps)-1)])))
-	}
-	return b.String() + rest
+	const block = "▅"
+	return colored(pulse(accentHi, m.pulseAmount()), false, strings.Repeat(block, filled)) +
+		colored(borderDim, false, strings.Repeat(block, max(0, barW-filled)))
 }
 
 func (m model) bootView() string {
@@ -1597,6 +1568,10 @@ func (m model) bootView() string {
 		logo+"\n"+sub+"\n\n"+line)
 }
 
+// mosaicCovers is whether covers are wanted as half blocks even where the
+// terminal could show the picture itself.
+func mosaicCovers(cfg map[string]string) bool { return configBool(cfg, "artwork.mosaic", false) }
+
 // cover draws artwork as real pixels where the terminal can, else half blocks.
 func (m model) cover(img image.Image, cols, rows int) []string {
 	if m.gfx.ready() {
@@ -1609,10 +1584,15 @@ func (m model) View() string {
 	if m.gfx != nil {
 		m.gfx.reset()
 	}
+	m.cursor.set(m.searchCursor())
 	v := m.view()
 	if m.quitOpen && !m.tooSmall() {
 		x, y := m.quitOrigin()
 		v = overlayBlock(v, m.quitDialog(), x, y)
+	}
+	if m.configDialogOpen() {
+		x, y := m.configDialogOrigin()
+		v = overlayBlock(v, m.configDialog(), x, y)
 	}
 	if m.gfx != nil {
 		v = m.gfx.paint(v)
@@ -1692,25 +1672,26 @@ func main() {
 		statusCh:  make(chan string, 8),
 		status:    "starting…",
 		mprisQuit: make(chan struct{}, 1),
+		cursor:    &cursor{},
 	}
 	m.sys = newSystemVolume(sysvolume.New())
+	writeDefaultConfig()
 	m.cfg = loadConfig()
+	m.mistakes = loadConfigMistakes()
 	m.vizMode = loadVizMode()
 	m.eqGains = loadEQGains()
 	m.scrobbler = newScrobbler(m.cfg)
 	m.artCache = newArtCache(8)
-	if configBool(m.cfg, "artwork.sixel", true) && terminalHasSixel() {
+	if !mosaicCovers(m.cfg) && terminalHasSixel() {
 		m.gfx = &graphics{}
 	}
-	t := themeFromConfig(m.cfg, loadThemeName())
+	t := themeFromConfig(m.cfg)
 	m.themeName = t.name
 	applyTheme(t)
 	// Cell motion rather than all motion: the app only reacts to clicks and the
 	// wheel, and all-motion floods the loop with a message per pointer move.
 	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion()}
-	if m.gfx != nil {
-		opts = append(opts, tea.WithOutput(syncOutput{os.Stdout}))
-	}
+	opts = append(opts, tea.WithOutput(syncOutput{f: os.Stdout, cursor: m.cursor}))
 	p := tea.NewProgram(m, opts...)
 	if _, err := p.Run(); err != nil {
 		log.Fatal(err)

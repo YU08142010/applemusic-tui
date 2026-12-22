@@ -56,8 +56,8 @@ func eqIsFlat(gains [10]int) bool { return gains == eqPresets[0].gains }
 
 func clampEQGain(v int) int { return min(max(v, -12), 12) }
 
-// The EQ gains live in their own one-line file, same reasoning as the theme
-// and visualizer mode: writing it back must never clobber config.toml.
+// The EQ gains live in their own one-line file, same reasoning as the
+// visualizer mode: writing it back must never clobber config.toml.
 func eqFile() string {
 	d := configDir()
 	if d == "" {

@@ -68,8 +68,10 @@ const stateJS = `(async () => {
   // headed instead of "nothing playing".
   const jumping = window.__amtuiJumpRunning &&
     (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
-  const now = mk.nowPlayingItem ||
-    (jumping && q && q.items[window.__amtuiJumpTarget]);
+  const headed = jumping && q && q.items[window.__amtuiJumpTarget];
+  const now = headed || mk.nowPlayingItem;
+  // Until the player gets there, its position belongs to the track being left.
+  const leaving = !!headed && headed !== mk.nowPlayingItem;
   return JSON.stringify({
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
@@ -79,13 +81,13 @@ const stateJS = `(async () => {
     engineReady,
     hiddenStall,
     eq: !!(window.__amtuiEQ && audio && window.__amtuiEQ.graphs.has(audio)),
-    pos: window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
-    dur: mk.currentPlaybackDuration || 0,
+    pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
+    dur: leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
     volume: Math.round((mk.volume || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1,
     repeat: mk.repeatMode || 0,
     now: now ? fmt(now) : null,
-    queuePos: q ? q.position : -1,
+    queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
     queue: q ? q.items.slice(0, 200).map(fmt) : [],
   });
 })()`
@@ -213,17 +215,6 @@ const autoplayJS = `(() => {
 })()`
 
 func autoplayScript(on bool) string { return fmt.Sprintf(autoplayJS, on) }
-
-const nextJS = `(() => {
-  ` + trapJS + `
-  trap('next')(MusicKit.getInstance().skipToNextItem());
-  return true;
-})()`
-const prevJS = `(() => {
-  ` + trapJS + `
-  trap('prev')(MusicKit.getInstance().skipToPreviousItem());
-  return true;
-})()`
 
 // The player throws away audio behind the position, and while paused it ignores
 // a seek to anything it no longer holds. Such a seek is made by playing muted,
@@ -456,17 +447,16 @@ const repeatJS = `(() => {
 
 // Jump straight to the chosen index: walking there one skip at a time plays a
 // slice of every track on the way. The Promise may never settle, so observe the
-// player instead. Repeated Enter updates one pending target instead of spawning
+// player instead. A newer choice updates one pending target instead of spawning
 // races, and a jump is dropped once playItemJS has replaced the queue its index
-// refers to.
-const jumpJS = `(() => {
+// refers to. jumpToJS goes on from a script that has set mk, q and the index i.
+const jumpHeadJS = `(() => {
   ` + trapJS + playerWaitJS + `
   const mk = MusicKit.getInstance();
   const q = mk.queue;
-  if (!q || !q.items || !q.items.length) return true;
-  const i = %d;
-  if (i < 0 || i >= q.items.length) return true;
-  window.__amtuiJumpTarget = i;
+`
+
+const jumpToJS = `  window.__amtuiJumpTarget = i;
   window.__amtuiJumpQueue = window.__amtuiPlayGeneration | 0;
   if (window.__amtuiJumpRunning) return true;
   window.__amtuiJumpRunning = true;
@@ -477,6 +467,7 @@ const jumpJS = `(() => {
       let done = -1;
       while (true) {
         await waitForColdStart(mk);
+        while (Date.now() < (window.__amtuiJumpSettle || 0)) await sleep(25);
         const target = window.__amtuiJumpTarget | 0;
         if (replaced() || target === done) return;
         const queue = mk.queue;
@@ -513,6 +504,27 @@ const jumpJS = `(() => {
   trap('jump')(jump());
   return true;
 })()`
+
+const jumpJS = jumpHeadJS + `  const i = %d;
+  if (!q || !q.items || i < 0 || i >= q.items.length) return true;
+  window.__amtuiJumpSettle = 0;
+` + jumpToJS
+
+// Next and previous move the pending target and load nothing until the presses
+// stop, so only the track arrived at is loaded. The player's own skip is kept
+// where there is no other track to name: at either end, and with one repeating.
+const skipJS = jumpHeadJS + `  const step = %d;
+  const original = () => trap(step > 0 ? 'next' : 'prev')(
+    step > 0 ? mk.skipToNextItem() : mk.skipToPreviousItem());
+  const n = (q && q.items && q.items.length) || 0;
+  const pending = window.__amtuiJumpRunning &&
+    (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
+  if (!n || mk.repeatMode === 1) { original(); return true; }
+  let i = (pending ? window.__amtuiJumpTarget : q.position | 0) + step;
+  if (mk.repeatMode === 2) i = (i + n) %% n;
+  if (i < 0 || i >= n) { if (!pending) original(); return true; }
+  window.__amtuiJumpSettle = Date.now() + 250;
+` + jumpToJS
 
 const playItemJS = `(() => {
   const mk = MusicKit.getInstance();

@@ -50,14 +50,9 @@ func (m model) searchBox() string {
 	var text string
 	switch {
 	case m.searchOpen && m.sInput:
-		// Keep the end of a long query in view, where the typing happens.
-		q := []rune(m.sQuery)
-		for len(q) > 0 && lipgloss.Width(string(q)) > inner-3 {
-			q = q[1:]
-		}
+		// The terminal's own cursor marks the end, see ime.go.
 		text = lipgloss.NewStyle().Foreground(accentHi).Render("/ ") +
-			lipgloss.NewStyle().Foreground(fgBright).Render(string(q)) +
-			lipgloss.NewStyle().Foreground(accentHi).Render("▊")
+			lipgloss.NewStyle().Foreground(fgBright).Render(m.typedQuery())
 	case m.sQuery != "":
 		text = colored(fgDim, false, "/ "+m.sQuery)
 	default:

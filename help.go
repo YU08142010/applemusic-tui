@@ -25,7 +25,7 @@ func transportHints(focus int) string {
 	case focusRecent:
 		return "←→ covers · ↑↓ rows · ↵ play · / search · ? keys "
 	case focusPlayer:
-		return "←→ seek · ↑↓ volume · n/p track · v viz · t theme · ? keys "
+		return "←→ seek · ↑↓ volume · n/p track · v viz · ? keys "
 	}
 	return "↑↓ select · ↵ play · / search · space pause · ? keys "
 }
@@ -72,7 +72,6 @@ var helpSections = []helpSection{
 	}},
 	{"LOOK", []helpEntry{
 		{"v", "bars/torus/sphere"},
-		{"t", "cycle theme"},
 		{"Q", "equalizer"},
 	}},
 	{"OTHER", []helpEntry{

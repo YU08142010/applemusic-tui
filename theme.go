@@ -35,6 +35,11 @@ var themes = []theme{
 	{"gruvbox", "#FB4934", "#FE8019", "#9D0006", "#EBDBB2", "#A89984", "#7C6F64", "#504945", "#3C3836"},
 	{"nord", "#88C0D0", "#8FBCBB", "#5E81AC", "#ECEFF4", "#D8DEE9", "#7B88A1", "#434C5E", "#3B4252"},
 	{"mono", "#E5E5E5", "#FFFFFF", "#7A7A7A", "#F5F5F5", "#9A9A9A", "#6A6A6A", "#3A3A3A", "#2A2A2A"},
+	{"tokyonight", "#7AA2F7", "#BB9AF7", "#3D59A1", "#C0CAF5", "#A9B1D6", "#565F89", "#3B4261", "#292E42"},
+	{"rose-pine", "#EB6F92", "#EBBCBA", "#7A3B50", "#E0DEF4", "#908CAA", "#6E6A86", "#403D52", "#26233A"},
+	{"everforest", "#A7C080", "#C3D89B", "#5C6A44", "#D3C6AA", "#9DA9A0", "#7A8478", "#4F585E", "#3D484D"},
+	{"kanagawa", "#7E9CD8", "#957FB8", "#2D4F67", "#DCD7BA", "#C8C093", "#727169", "#54546D", "#2A2A37"},
+	{"dracula", "#BD93F9", "#FF79C6", "#5A3F87", "#F8F8F2", "#BFC0CB", "#6272A4", "#44475A", "#343746"},
 	{"auto", "#FA233B", "#FB5C74", "#8A1E30", "#F2F2F7", "#8E8E93", "#5A5A5E", "#3A3A3C", "#2C2C2E"},
 }
 
@@ -53,16 +58,6 @@ func themeByName(name string) *theme {
 	return nil
 }
 
-// nextTheme cycles; an unknown name restarts at the default.
-func nextTheme(name string) theme {
-	for i := range themes {
-		if themes[i].name == name {
-			return themes[(i+1)%len(themes)]
-		}
-	}
-	return themes[0]
-}
-
 // configDir matches the engine's convention (profileDir in engine/engine.go).
 // AMTUI_CONFIG_DIR overrides it, which is also how the tests isolate state.
 func configDir() string {
@@ -74,40 +69,6 @@ func configDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".config", "amtui")
-}
-
-// The chosen theme lives in its own one-line file so writing it back never
-// clobbers the comments in config.toml.
-func themeFile() string {
-	d := configDir()
-	if d == "" {
-		return ""
-	}
-	return filepath.Join(d, "theme")
-}
-
-func loadThemeName() string {
-	p := themeFile()
-	if p == "" {
-		return ""
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
-// saveThemeName is best-effort: a read-only config dir must not break the UI.
-func saveThemeName(name string) {
-	p := themeFile()
-	if p == "" {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
-	}
-	_ = os.WriteFile(p, []byte(name+"\n"), 0o644)
 }
 
 // stripComment removes a trailing `#` comment, ignoring `#` inside double
@@ -134,9 +95,16 @@ func stripComment(line string) string {
 // the config actually grows to need them.
 func parseConfig(r io.Reader) map[string]string {
 	out := map[string]string{}
+	scanConfig(r, func(key, value string, _ int, _ string) { out[key] = value })
+	return out
+}
+
+// scanConfig calls set for every setting, with its line number and the line
+// without its comment.
+func scanConfig(r io.Reader, set func(key, value string, line int, text string)) {
 	section := ""
 	sc := bufio.NewScanner(r)
-	for sc.Scan() {
+	for n := 1; sc.Scan(); n++ {
 		line := stripComment(sc.Text())
 		switch {
 		case line == "":
@@ -155,10 +123,9 @@ func parseConfig(r io.Reader) map[string]string {
 			if section != "" {
 				k = section + "." + k
 			}
-			out[k] = v
+			set(k, v, n, line)
 		}
 	}
-	return out
 }
 
 // loadConfig reads ~/.config/amtui/config.toml. A missing or unreadable file is
@@ -324,19 +291,20 @@ func (m *model) applyAutoTheme() {
 	accent, accentHi, accentLo = accentTrio(c)
 }
 
-// themeFromConfig picks the preset named by the config (falling back to the
-// saved name, then the default) and applies any per-color overrides on top.
-func themeFromConfig(cfg map[string]string, saved string) theme {
-	name := cfg["theme.name"]
-	if name == "" {
-		name = saved
-	}
+// themeFromConfig picks the preset named by the config, else the default, and
+// applies any per-color overrides on top.
+func themeFromConfig(cfg map[string]string) theme {
 	t := themes[0]
-	if found := themeByName(name); found != nil {
+	if found := themeByName(cfg["theme.name"]); found != nil {
 		t = *found
 	}
+	if cfg["theme.name"] == "system" {
+		if sys, ok := systemTheme(); ok {
+			t = sys
+		}
+	}
 	set := func(key string, dst *lipgloss.Color) {
-		if v := cfg["theme."+key]; v != "" {
+		if v := cfg["theme."+key]; hexColorValue.MatchString(v) {
 			*dst = lipgloss.Color(v)
 		}
 	}

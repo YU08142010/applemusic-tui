@@ -20,8 +20,8 @@ import (
 // happened — jump to the end of a track and the position alone says it was
 // heard in full.
 
-// The session key does not expire, and it lives in its own one-line file next
-// to the theme so writing it never rewrites config.toml and loses the comments
+// The session key does not expire, and it lives in its own one-line file so
+// writing it never rewrites config.toml and loses the comments
 // around the API credentials.
 func lastfmSessionFile() string {
 	d := configDir()

@@ -570,8 +570,8 @@ func TestTransportActionsRemainStandaloneIIFEs(t *testing.T) {
 	})()`, nil)
 
 	for name, script := range map[string]string{
-		"next":      nextJS,
-		"previous":  prevJS,
+		"next":      fmt.Sprintf(skipJS, 1),
+		"previous":  fmt.Sprintf(skipJS, -1),
 		"play item": fmt.Sprintf(playItemJS, "song", jsStr("song-1")),
 	} {
 		t.Run(name, func(t *testing.T) {

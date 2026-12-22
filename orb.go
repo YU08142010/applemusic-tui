@@ -163,7 +163,7 @@ func orbPanel(w, h int, spin, wobble float64, bands [32]float64) string {
 // paintCells colors a rendered grid and joins it into panel rows. Shade is an
 // index into orbRamp; it picks the accent step, so brighter parts of the shape
 // come forward. Same three-step ramp the bars use, so every mode reads as one
-// family and the theme key keeps working untouched.
+// family whatever the theme is.
 func paintCells(cells []byte, shade []int, w, h int) string {
 	styles := [3]lipgloss.Style{
 		lipgloss.NewStyle().Foreground(accentLo),
@@ -321,7 +321,7 @@ func spherePanel(w, h int, spin, wobble, kick float64, bands [32]float64) string
 	return paintCells(cells, shade, w, h)
 }
 
-// The visualizer mode lives in its own one-line file, next to the theme, so
+// The visualizer mode lives in its own one-line file, so
 // writing it back never clobbers the comments in config.toml.
 func vizModeFile() string {
 	d := configDir()
