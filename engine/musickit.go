@@ -264,7 +264,7 @@ const seekJS = `(() => {
       if (audio && stranded(audio)) {
         good = 0;
         bad = bad || now;
-        if (now - bad > 700 && held(audio, to)) {
+        if (now - bad > 150 && held(audio, to)) {
           audio.currentTime = Math.max(to, audio.buffered.start(0) + 0.05);
           bad = 0;
         }
@@ -274,32 +274,105 @@ const seekJS = `(() => {
       const there = mk.currentPlaybackTime - to > -1.5 && mk.currentPlaybackTime - to < 2.5 &&
         mk.playbackState !== 6 && !(audio && audio.seeking);
       good = there ? good || now : 0;
-      return there && now - good >= 300;
+      // a position already replaced by a newer one need not be watched
+      return there && (window.__amtuiSeekTarget !== to || now - good >= 200);
     }, 30000, 'seek'); // the player itself can take well over ten seconds
   };
+  // The player's buffer holds minutes of audio ahead and is then full. Its own
+  // seek only drops what is behind the target, so audio from further back does
+  // not fit, and it gives up until playback has moved on ten seconds. Emptying
+  // the buffer right there avoids that. It cannot be done any earlier:
+  // seekToTime starts late, and loading would have refilled the room by then.
+  const patchBuffer = () => {
+    const cp = cpOf(mk);
+    const proto = cp && cp._buffer && Object.getPrototypeOf(cp._buffer);
+    if (!proto || proto.__amtuiSeek || typeof proto.seek !== 'function' ||
+      typeof proto.isTimeBuffered !== 'function') return;
+    const real = proto.__amtuiSeek = proto.seek;
+    // whether t is in the stretch of audio that is being heard
+    const near = (buffer, t) => {
+      const at = Math.min(t, buffer.duration) + (buffer.currentTimestampOffset || 0);
+      const now = buffer.element.currentTime;
+      const b = buffer.sourceBuffer.buffered;
+      for (let i = 0; i < b.length; i++) {
+        if (at >= b.start(i) && at <= b.end(i) && now >= b.start(i) - 0.5 && now <= b.end(i) + 0.5) return true;
+      }
+      return false;
+    };
+    proto.seek = function (t) {
+      const sb = this.sourceBuffer;
+      const empty = sb && !sb.updating && sb.buffered.length && !near(this, +t);
+      if (empty) {
+        this.isAtEndOfStream = false;
+        this.isFullyBuffered = false;
+        this.isOverBufferLimit = false;
+        this.segmentIndexToFetch = -1; // drops what is still being fetched
+        sb.remove(0, Infinity); // the real seek waits for this
+      }
+      const before = this.seekWhenUpdated;
+      const result = real.call(this, t);
+      // A put off seek is run by a handler that then forgets whatever is put
+      // off, including this very seek if it had to wait again. Put it back.
+      const later = this.seekWhenUpdated;
+      // Not the one being run right now, which is still booked at this point.
+      if (later && later !== before) queueMicrotask(() => { this.seekWhenUpdated = this.seekWhenUpdated || later; });
+      return result;
+    };
+  };
+  // The player loses a pause asked for while it is still busy with a seek, so
+  // it is asked until it stays paused.
+  const pauseAgain = () => {
+    let since = 0, asked = 0;
+    return waitFor(() => {
+      const now = Date.now();
+      if (mk.playbackState === 3) {
+        since = since || now;
+        return now - since >= 150;
+      }
+      since = 0;
+      if (mk.playbackState === 2 && now - asked >= 300) {
+        asked = now;
+        trap('seek')(mk.pause());
+      }
+      return false;
+    }, 3000, 'seek');
+  };
   const seek = async () => {
-    let el = null, wasMuted = false, started = item();
+    const started = item();
+    const element = () => document.getElementById('apple-music-player') || document.querySelector('audio');
+    // Seeking while paused stays unheard and ends paused, whatever the player
+    // does on the way.
+    let el = element(), wasMuted = false, played = false;
+    if (mk.playbackState !== 2 && el && el.paused) {
+      wasMuted = el.muted;
+      el.muted = true;
+      window.__amtuiSeekResume = false;
+      window.__amtuiSeekSilent = true;
+    } else {
+      el = null;
+    }
+    const play = async () => {
+      played = true;
+      trap('seek')(mk.play());
+      await waitFor(() => mk.playbackState === 2 && !element().paused, 5000, 'seek');
+    };
     try {
       let done;
+      // Also takes what is asked for while the player is being paused again.
       while (done !== window.__amtuiSeekTarget && item() === started) {
-        const to = done = window.__amtuiSeekTarget;
-        const audio = document.getElementById('apple-music-player') || document.querySelector('audio');
-        if (!el && mk.playbackState !== 2 && audio && audio.paused && !held(audio, to)) {
-          el = audio;
-          wasMuted = el.muted;
-          el.muted = true;
-          window.__amtuiSeekResume = false;
-          window.__amtuiSeekSilent = true;
-          trap('seek')(mk.play());
-          await waitFor(() => mk.playbackState === 2 && !el.paused, 5000, 'seek');
+        while (done !== window.__amtuiSeekTarget && item() === started) {
+          const to = done = window.__amtuiSeekTarget;
+          const audio = element();
+          if (el && !played && !held(audio, to)) await play();
+          patchBuffer();
+          trap('seek')(mk.seekToTime(to));
+          await arrive(audio, to, started);
         }
-        trap('seek')(mk.seekToTime(to));
-        await arrive(audio, to, started);
-      }
-      // Another track chosen meanwhile is left to play.
-      if (el && !window.__amtuiSeekResume && item() === started) {
-        trap('seek')(mk.pause());
-        await waitFor(() => mk.playbackState !== 2, 3000, 'seek');
+        // Another track chosen meanwhile is left to play.
+        if (el && item() === started) {
+          if (!window.__amtuiSeekResume) await pauseAgain();
+          else if (mk.playbackState !== 2) await play();
+        }
       }
     } finally {
       if (el) el.muted = wasMuted;
