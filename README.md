@@ -4,7 +4,7 @@
 ![Platform](https://img.shields.io/badge/platform-Linux-555?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-555?style=flat-square)
 
-> **This fork is Linux only.** It does not build on macOS or Windows.
+> **amtui is Linux only.**
 
 `amtui` is a terminal Apple Music player — a full TUI client with catalog
 search, a live audio spectrum visualizer and synced lyrics, running on
@@ -12,13 +12,10 @@ search, a live audio spectrum visualizer and synced lyrics, running on
 hidden Chromium, so playback is the real thing. No DRM hacks: the browser plays
 the audio legally, amtui just gives it a terminal face.
 
-<p align="center"><img src="docs/media/demo.gif" alt="amtui — Apple Music in the terminal" width="800"></p>
-
 ## Why amtui
 
-Terminal Apple Music clients are usually AppleScript remotes for the macOS
-Music.app, which does not exist on Linux. amtui talks to Apple Music's **web**
-player through MusicKit instead:
+Linux has no Apple Music desktop app, so amtui talks to Apple Music's **web**
+player through MusicKit:
 
 - **The full catalog, in the terminal.** Search songs, albums and playlists
   straight from MusicKit — no desktop app in the loop.
@@ -160,9 +157,6 @@ scroll the wheel over the queue or the cover grid to move the selection.
 | `↓` `↑` / `j` `k` | Move through results (`↓` from the input dives into the list) |
 | `a` / `A` | Add to the end of the queue / play next |
 | `Esc` | Close search |
-
-<p align="center"><img src="docs/media/search.png" alt="Search overlay" width="800"></p>
-<p align="center"><img src="docs/media/lyrics.png" alt="Queue, live visualizer and synced lyrics" width="800"></p>
 
 ## Visualizer
 
