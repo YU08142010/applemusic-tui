@@ -16,7 +16,7 @@ func chartsModel(t *testing.T, w, h int) model {
 	}
 	m = feed(m, libraryListMsg{sec: secCharts, items: []engine.LibraryItem{
 		item("1", "Hit One", "song", "Songs", "Ann"), item("2", "Hit Two", "song", "Songs", "Bob"),
-		item("al", "Big Album", "album", "Albums", "Cat"), item("pl", "Top 100", "playlist", "Playlists", "Apple Music")}})
+		item("al", "Big Album", "album", "Albums", "Cat"), item("pl", "Winter Hits", "playlist", "Playlists", "Apple Music")}})
 	x, y := find(t, m, "Charts")
 	return click(m, x, y)
 }
@@ -29,12 +29,12 @@ func TestChartsAreCoversNotSongs(t *testing.T) {
 		if strings.Contains(screen(m), "Hit One") {
 			t.Fatalf("songs listed flat\n%s", screen(m))
 		}
-		for _, want := range []string{"Top 100", "Big Album"} {
+		for _, want := range []string{"Big Album", "Winter Hits"} {
 			m, _ = typeKeys(t, m, "down")
 			has(t, m, want)
 		}
-		if s := screen(m); strings.Index(s, "Playlists ─") > strings.Index(s, "Albums ─") {
-			t.Fatalf("playlists come first\n%s", s)
+		if s := screen(m); strings.Index(s, "Albums ─") > strings.Index(s, "Playlists ─") {
+			t.Fatalf("albums come first\n%s", s)
 		}
 	}
 }
@@ -117,5 +117,24 @@ func TestNoLyricsLookupForALiveStream(t *testing.T) {
 	next, _ := m.Update(stateMsg{st: st})
 	if m = next.(model); m.lyBusy || len(m.ly.Lines) != 0 {
 		t.Error("a lookup was made")
+	}
+}
+
+func TestChartRankingsComeAfterTopSongs(t *testing.T) {
+	var l libraryView
+	entry := func(kind, group, title string) libEntry {
+		return libEntry{LibraryItem: engine.LibraryItem{Track: engine.Track{Kind: kind, Title: title}}, head: group}
+	}
+	got := l.gatherCharts([]libEntry{
+		entry("song", "Songs", "Hit"), entry("playlist", "Playlists", "Winter Hits"),
+		entry("album", "Albums", "Big Album"), entry("playlist", "City Charts", "Top 25: Osaka"),
+		entry("playlist", "Daily Top 100", "Top 100: Global")})
+	var order []string
+	for _, e := range got {
+		order = append(order, e.head+"/"+e.Title)
+	}
+	want := "Songs/Top Songs, Daily Top 100/Top 100: Global, City Charts/Top 25: Osaka, Albums/Big Album, Playlists/Winter Hits"
+	if s := strings.Join(order, ", "); s != want {
+		t.Errorf("got  %s\nwant %s", s, want)
 	}
 }

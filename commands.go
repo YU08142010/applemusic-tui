@@ -61,22 +61,48 @@ func valueCommand(text string) (a paletteAction, valid, ok bool) {
 			return m, nil
 		}}, false, true
 	}
+	// a sign makes a volume or a time count from where things are
+	sign, amount := "", arg
+	if arg[0] == '+' || arg[0] == '-' {
+		sign, amount = arg[:1], strings.TrimSpace(arg[1:])
+	}
+	// a second sign is a slip, not a value
+	signedTwice := sign != "" && (strings.HasPrefix(amount, "+") || strings.HasPrefix(amount, "-"))
 	switch verb {
 	case "volume", "vol":
-		n, err := strconv.Atoi(strings.TrimSuffix(arg, "%"))
-		if err != nil || n < 0 || n > 100 {
-			return wrong("a number from 0 to 100")
+		n, err := strconv.Atoi(strings.TrimSuffix(amount, "%"))
+		if err != nil || n < 0 || n > 100 || signedTwice {
+			return wrong("0 to 100, or +10 and -10")
+		}
+		if sign != "" {
+			by := n
+			if sign == "-" {
+				by = -n
+			}
+			return paletteAction{name: "Volume " + sign + strconv.Itoa(n) + "%", run: func(m model) (tea.Model, tea.Cmd) {
+				return m.changeVolume(by)
+			}}, true, true
 		}
 		return paletteAction{name: fmt.Sprintf("Volume %d%%", n), run: func(m model) (tea.Model, tea.Cmd) {
 			return m.setVolume(n)
 		}}, true, true
 	case "seek":
-		to, good := timeValue(arg, time.Second)
-		const takes = "a time like 1:30, 90s or 2m"
-		if !good {
-			return wrong(takes)
+		value, good := timeValue(amount, time.Second)
+		if !good || signedTwice {
+			return wrong("a time like 1:30, 90s or +30")
 		}
-		return paletteAction{name: "Seek to " + fmtTime(to), run: func(m model) (tea.Model, tea.Cmd) {
+		name := "Seek to " + fmtTime(value)
+		if sign != "" {
+			name = "Seek " + sign + fmtTime(value)
+		}
+		return paletteAction{name: name, run: func(m model) (tea.Model, tea.Cmd) {
+			to := value
+			switch sign {
+			case "+":
+				to = min(m.st.Pos+value, m.st.Dur)
+			case "-":
+				to = max(m.st.Pos-value, 0)
+			}
 			if m.st.Now.ID == "" || m.st.Live || to > m.st.Dur {
 				m.note, m.noteAt = "seek takes a time within the song", m.t
 				return m, nil
@@ -85,7 +111,7 @@ func valueCommand(text string) (a paletteAction, valid, ok bool) {
 		}}, true, true
 	case "sleep":
 		after, good := timeValue(arg, time.Minute)
-		if !good || after <= 0 || after > longestSleep {
+		if !good || sign != "" || after <= 0 || after > longestSleep {
 			return wrong("20, 90s or 1h, up to 24h")
 		}
 		return paletteAction{name: "Sleep in " + after.String(), run: func(m model) (tea.Model, tea.Cmd) {
@@ -284,7 +310,7 @@ func (m model) step(text string) (paletteAction, bool) {
 
 func (m model) runSteps(steps []string) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	for _, text := range steps {
+	for i, text := range steps {
 		a, ok := m.step(text)
 		if !ok {
 			m.note, m.noteAt = "not now: "+text, m.t
@@ -295,9 +321,31 @@ func (m model) runSteps(steps []string) (tea.Model, tea.Cmd) {
 		if cmd != nil {
 			cmds = append(cmds, cmd)
 		}
-		if m.asking() {
-			break
+		if !m.asking() {
+			continue
 		}
+		if rest := steps[i+1:]; len(rest) > 0 {
+			if m.confirm != nil {
+				m = m.afterConfirm(rest)
+			} else {
+				m.note, m.noteAt = "not run: "+strings.Join(rest, ", "), m.t
+			}
+		}
+		break
 	}
 	return m, tea.Sequence(cmds...)
+}
+
+// afterConfirm has the rest of an alias run once the question asked is answered
+// yes; any other answer drops it.
+func (m model) afterConfirm(rest []string) model {
+	q := *m.confirm
+	do := q.do
+	q.do = func(m model) (tea.Model, tea.Cmd) {
+		next, first := do(m)
+		after, then := next.(model).runSteps(rest)
+		return after, tea.Sequence(first, then)
+	}
+	m.confirm = &q
+	return m
 }

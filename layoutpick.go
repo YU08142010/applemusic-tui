@@ -12,14 +12,18 @@ import (
 )
 
 // layoutPicker is the list: the row the cursor is on, and what to go back to.
-type layoutPicker struct{ sel, was, viz int }
+type layoutPicker struct {
+	sel, was, viz int
+	library       bool // whether the library was up, to go back to
+}
 
 const layoutListWidth = 24
 
 func (m model) openLayouts() model {
 	if len(m.layouts) > 1 && !m.tooSmall() {
 		i := m.layoutIndex()
-		m.layoutPick = &layoutPicker{sel: i, was: i, viz: m.vizMode}
+		m.layoutPick = &layoutPicker{sel: i, was: i, viz: m.vizMode, library: m.lib.open}
+		m.lib.open = false // layouts are the player tab's
 	}
 	return m
 }
@@ -38,6 +42,7 @@ func (m model) preview(i int) (model, tea.Cmd) {
 func (m model) cancelLayouts() (model, tea.Cmd) {
 	p := *m.layoutPick
 	m.layoutPick = nil
+	m.lib.open = p.library
 	m.vizMode = p.viz
 	m = m.useLayout(p.was)
 	m.vizMode = p.viz

@@ -43,7 +43,8 @@ player through MusicKit:
   or an artist's page.
 - **Recently played, radio and charts** — also in the Library: the songs,
   albums and playlists you played lately, Apple's live stations and your recent ones, and the charts, shown by
-  their covers: the top songs as one list, then playlists and albums. A live
+  their covers: the top songs as one list, the Daily Top 100 (Global and by
+  country), the city charts, then albums and playlists. A live
   station shows its cover where the lyrics would be. A song can start a station
   of music like it.
 - **Song menu** — `m` adds a song to your library or a playlist (a new one too),
@@ -233,7 +234,7 @@ captcha, a passkey or anything else amtui does not know.
 | `?` | Show every key |
 | `v` | Cycle the visualizer |
 | `L` | Layouts: `↑` `↓` or `L` previews, a number or `Enter` keeps, `Esc` goes back |
-| `:` | Every action by name: type to filter, `Enter` runs it. Other words and near spellings work, as do `volume 40`, `seek 1:30`, `sleep 20` (minutes; also `90s`, `1h`). What fits the moment is listed first, with its key and state |
+| `:` | Every action by name: type to filter, `Enter` runs it. Other words and near spellings work, as do `volume 40`, `seek 1:30`, `sleep 20` (minutes; also `90s`, `1h`). `volume +10` or `seek -30` count from where things are. What fits the moment is listed first, with its key and state |
 | `/` | Type in the search box at the top (or click it); results drop down over the player, `Esc` closes them |
 | `q` / `Ctrl+C` | Quit: `q` asks first, `Ctrl+C` quits at once |
 

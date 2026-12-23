@@ -247,8 +247,10 @@ mosaic = false
 # Your own commands for the ":" list. A name, in any script, for one action or
 # an array of them, run in order. An action is an entry of the list by its name,
 # an action of [keys], another of your commands, or a command with a value:
-# "volume 40", "seek 1:30", "sleep 20" (minutes; also 90s, 1h). Whatever asks
-# before it does something still asks, and the rest of the list is not run.
+# "volume 40", "seek 1:30", "sleep 20" (minutes; also 90s, 1h). A sign makes a
+# volume or a seek relative: "volume +10", "seek -30". Whatever asks before it
+# does something still asks: after a yes to a question the rest of the list runs,
+# after a no it does not. It does not run past anything else that opens.
 # [commands]
 # quiet = "volume 20"
 # night = ["quiet", "sleep 45", "theme: nord"]

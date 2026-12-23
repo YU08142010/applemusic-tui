@@ -1,7 +1,8 @@
 package main
 
 // Charts are shown by their covers, as albums are: the top songs as one list to
-// open, then the playlists and the albums.
+// open, then the daily rankings (Global and by country), the city rankings, the
+// albums and the playlists.
 
 import (
 	"context"
@@ -18,7 +19,7 @@ import (
 
 const topSongsID = "chart-songs"
 
-var chartGroups = []string{"Songs", "Playlists", "Albums"}
+var chartGroups = []string{"Songs", "Daily Top 100", "City Charts", "Albums", "Playlists"}
 
 type chartCoverMsg struct {
 	id  string

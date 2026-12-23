@@ -263,9 +263,18 @@ var storeSections = map[string]string{
       live.forEach((x) => take(x, 'Live'));
       recent.forEach((x) => take(x, 'Recent'));`,
 	"added": `for (const x of (await ask('/v1/me/library/recently-added', { limit: 25 })).data || []) take(x, '');`,
-	"charts": `const b = await ask('/v1/catalog/' + sf + '/charts', { types: 'songs,albums,playlists', limit: 50 });
-      for (const [type, group] of [['songs', 'Songs'], ['albums', 'Albums'], ['playlists', 'Playlists']]) {
-        for (const x of ((((b.results || {})[type] || [])[0]) || {}).data || []) take(x, group);
+	// the rankings, Global and by country and city, are chart kinds of their
+	// own, and each runs to more than one page
+	"charts": `const b = await ask('/v1/catalog/' + sf + '/charts', { types: 'songs,albums,playlists',
+        with: 'dailyGlobalTopCharts,cityCharts', limit: 50 });
+      for (const [type, group] of [['songs', 'Songs'], ['dailyGlobalTopCharts', 'Daily Top 100'],
+        ['cityCharts', 'City Charts'], ['albums', 'Albums'], ['playlists', 'Playlists']]) {
+        let chart = (((b.results || {})[type] || [])[0]) || {};
+        while (chart.data) {
+          for (const x of chart.data) take(x, group);
+          if (!chart.next || type === 'songs' || type === 'albums' || type === 'playlists') break;
+          try { chart = (((await ask(chart.next)).results || {})[type] || [])[0] || {}; } catch (e) { break; }
+        }
       }`,
 }
 
