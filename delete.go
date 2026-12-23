@@ -90,6 +90,7 @@ func (m model) gotDeleted(msg deletedMsg) (tea.Model, tea.Cmd) {
 	without := func(list []libEntry) []libEntry { return slices.DeleteFunc(slices.Clone(list), gone) }
 	if d.playlist != "" {
 		m.note, m.noteAt = "removed from playlist: "+d.name, m.t
+		m.forget(d.playlist + "/" + d.id)
 		for _, l := range []*libraryView{&m.lib, &m.page} {
 			if l.opened.ID == d.playlist {
 				l.tracks = without(l.tracks)
@@ -98,7 +99,9 @@ func (m model) gotDeleted(msg deletedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.note, m.noteAt = "removed: "+d.name, m.t
+	m.forget(d.id)
 	m.readLibraryAgain()
+	panels := m.panelFetch()
 	// only the library's own lists lose it; the store's still have it
 	for _, sec := range []int{secPlaylists, secAlbums, secSongs, secRecent} {
 		m.lib.lists[sec] = without(m.lib.lists[sec])
@@ -119,7 +122,7 @@ func (m model) gotDeleted(msg deletedMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.lib.open {
 		cmd := m.loadLibrary()
-		return m, cmd
+		return m, tea.Batch(cmd, panels)
 	}
-	return m, nil
+	return m, panels
 }

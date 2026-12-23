@@ -41,10 +41,10 @@ player through MusicKit:
   It also has Apple's Made for You, and `f` filters the list
   shown by title or artist, as it does in an album or playlist opened from search
   or an artist's page.
-- **Recently played, radio and charts** — also in the Library: the songs,
-  albums and playlists you played lately, Apple's live stations and your recent ones, and the charts, shown by
-  their covers: the top songs as one list, the Daily Top 100 (Global and by
-  country), the city charts, then albums and playlists. A live
+- **Recently played, charts and radio** — also in the Library: the songs,
+  albums and playlists you played lately, the charts, shown by their covers (the
+  Daily Top 100, Global and by country, then the city charts), and Apple's live
+  stations and your recent ones. A live
   station shows its cover where the lyrics would be. A song can start a station
   of music like it.
 - **Song menu** — `m` adds a song to your library or a playlist (a new one too),

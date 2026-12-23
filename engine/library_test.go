@@ -53,3 +53,20 @@ func TestLibraryLoadsEveryPage(t *testing.T) {
 		t.Error("unknown section accepted")
 	}
 }
+
+// What was just deleted is still listed for a while, with nothing but its id.
+func TestADeletedItemWithNoNameIsLeftOut(t *testing.T) {
+	ctx := testPage(t)
+	var ok bool
+	eval(t, ctx, `(() => {
+	  window.MusicKit = { getInstance: () => ({ api: { music: async () => ({ data: { data: [
+	    { id: 'p.1', type: 'library-playlists', attributes: { name: 'Rock' } },
+	    { id: 'p.2', type: 'library-playlists' },
+	  ], meta: { total: 2 } } }) } }) };
+	  return true;
+	})()`, &ok)
+	got, err := (&Engine{ctx: ctx}).LibrarySection("playlists")
+	if err != nil || len(got) != 1 || got[0].ID != "p.1" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}

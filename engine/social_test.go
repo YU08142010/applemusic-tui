@@ -46,8 +46,7 @@ const socialMock = `(() => {
     if (path === '/v1/catalog/jp/stations') return res([item('ra.live', 'stations', 'Apple Music 1', { isLive: true })]);
     if (path === '/v1/me/recent/radio-stations') return res([item('ra.old', 'stations', 'Old Station')]);
     if (path === '/v1/catalog/jp/charts') return { data: { results: {
-      songs: [{ data: [item('1', 'songs', 'Hit', { playParams: {} })] }], albums: [{ data: [item('2', 'albums', 'Big Album')] }],
-      playlists: [{ data: [item('pl.3', 'playlists', 'Top 100', { curatorName: 'Apple' })] }] } } };
+      dailyGlobalTopCharts: [{ data: [item('pl.3', 'playlists', 'Top 100', { curatorName: 'Apple' })] }] } } };
     return { data: { errors: [{ title: 'no such path' }] } };
   } } };
   window.MusicKit = { getInstance: () => mk };
@@ -109,7 +108,7 @@ func TestLibrarySectionsFromTheStore(t *testing.T) {
 	for section, want := range map[string]string{
 		"recent": "Albums & Playlists/album:Old Album, Albums & Playlists/playlist:Old Mix",
 		"radio":  "Live/station:Apple Music 1, Recent/station:Old Station",
-		"charts": "Songs/song:Hit, Albums/album:Big Album, Playlists/playlist:Top 100",
+		"charts": "Daily Top 100/playlist:Top 100",
 	} {
 		items, err := e.LibrarySection(section)
 		var got []string

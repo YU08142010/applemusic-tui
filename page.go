@@ -29,7 +29,7 @@ func (m model) openPage(e engine.Track) (model, tea.Cmd) {
 	eng := m.eng
 	return m, func() tea.Msg {
 		items, err := eng.CatalogTracks(e.Kind, e.ID)
-		return pageMsg{e.ID, items, err}
+		return pageMsg{id: e.ID, items: items, err: err}
 	}
 }
 

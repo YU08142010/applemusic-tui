@@ -18,6 +18,7 @@ window.MusicKit = { getInstance: () => ({ storefrontId: 'br', api: { music: asyn
 	if (path === '/next/daily') return { data: { results: { dailyGlobalTopCharts: [{ data: [list('d2', 'Daily two')] }] } } };
 	if (path !== '/v1/catalog/br/charts') throw new Error('asked ' + path);
 	const asked = String((p || {}).with || '').split(',');
+	if ((p || {}).types !== 'playlists') throw new Error('types ' + (p || {}).types);
 	const results = { playlists: [{ data: [list('p', 'Editorial')] }] };
 	if (asked.includes('cityCharts')) results.cityCharts = [{ next: '/next/city', data: [list('c1', 'City one')] }];
 	if (asked.includes('dailyGlobalTopCharts')) results.dailyGlobalTopCharts = [{ next: '/next/daily', data: [list('d1', 'Daily one')] }];
@@ -28,7 +29,7 @@ window.MusicKit = { getInstance: () => ({ storefrontId: 'br', api: { music: asyn
 	if err := chromedp.Run(ctx, chromedp.Evaluate(js, &got, awaitPromise)); err != nil {
 		t.Fatal(err)
 	}
-	want := "Daily Top 100:Daily one, Daily Top 100:Daily two, City Charts:City one, City Charts:City two, Playlists:Editorial"
+	want := "Daily Top 100:Daily one, Daily Top 100:Daily two, City Charts:City one, City Charts:City two"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

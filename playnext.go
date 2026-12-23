@@ -166,9 +166,6 @@ func (m model) addChosen(last bool) (model, tea.Cmd) {
 	if list[i].Kind == "artist" || list[i].Kind == "station" {
 		return m, nil
 	}
-	if list[i].Kind == "chart" {
-		return m.addToQueue(last, list[i].Track, songIDs(l.chartSongs), nil)
-	}
 	return m.addToQueue(last, list[i].Track, nil, fetch)
 }
 

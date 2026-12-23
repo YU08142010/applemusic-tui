@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -310,6 +311,7 @@ func (m *model) gotPlaylists(msg playlistsMsg) {
 	if m.menu != nil && m.menu.kind == menuPlaylists {
 		menu := *m.menu
 		menu.lists = append([]engine.Track{}, msg.items...)
+		menu.lists = slices.DeleteFunc(menu.lists, func(t engine.Track) bool { return m.isGone(t.ID) })
 		m.menu = &menu
 	}
 }

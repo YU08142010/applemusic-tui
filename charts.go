@@ -1,53 +1,20 @@
 package main
 
-// Charts are shown by their covers, as albums are: the top songs as one list to
-// open, then the daily rankings (Global and by country), the city rankings, the
-// albums and the playlists.
+// Charts are Apple's rankings, shown by their covers as albums are: the daily
+// ones (Global and by country), then the cities'.
 
 import (
 	"context"
-	"fmt"
 	"image"
-	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/YU08142010/applemusic-tui/engine"
 )
-
-const topSongsID = "chart-songs"
-
-var chartGroups = []string{"Songs", "Daily Top 100", "City Charts", "Albums", "Playlists"}
 
 type chartCoverMsg struct {
 	id  string
 	img image.Image
-}
-
-// gatherCharts puts the songs behind one entry, which heads the list.
-func (l *libraryView) gatherCharts(items []libEntry) []libEntry {
-	l.chartSongs = nil
-	var lists []libEntry
-	for _, e := range items {
-		if e.Kind == "song" {
-			e.head, e.Number = "", len(l.chartSongs)+1
-			l.chartSongs = append(l.chartSongs, e)
-		} else {
-			lists = append(lists, e)
-		}
-	}
-	if len(l.chartSongs) > 0 {
-		top := libEntry{LibraryItem: engine.LibraryItem{Track: engine.Track{
-			ID: topSongsID, Kind: "chart", Title: "Top Songs", Art: l.chartSongs[0].Art,
-		}}, head: chartGroups[0]}
-		lists = append(lists, top)
-	}
-	slices.SortStableFunc(lists, func(a, b libEntry) int {
-		return slices.Index(chartGroups, a.head) - slices.Index(chartGroups, b.head)
-	})
-	return lists
 }
 
 // tiled is whether the list on the right is rows of covers.
@@ -89,11 +56,7 @@ func (m model) chartRow(l libraryView, e libEntry, part, artRows, w int, selecte
 		title, mark, _, end := m.rowName("chart", e.ID, selected, e.Title, "", m.marks(e.ID, e.Explicit), room)
 		text = colored(ink, false, title) + mark + end
 	case artRows / 2:
-		sub := e.Artist
-		if e.ID == topSongsID {
-			sub = fmt.Sprintf("%d songs", len(l.chartSongs))
-		}
-		text = colored(fgFaint, false, ansi.Truncate(sub, room, "…"))
+		text = colored(fgFaint, false, ansi.Truncate(e.Artist, room, "…"))
 	}
 	if selected && part >= artRows/2-1 && part <= artRows/2 {
 		text = lipgloss.NewStyle().Background(selBg).Render(pad(text, room))

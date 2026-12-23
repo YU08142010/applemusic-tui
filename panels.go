@@ -322,6 +322,10 @@ func (m *model) gotPanel(msg panelMsg) {
 	if s.sel >= 0 && s.sel < len(s.items) {
 		held = s.items[s.sel].ID
 	}
+	switch msg.name { // read from the library
+	case "favorites", "recently_added", "shuffle_pick":
+		msg.items = m.withoutGone(msg.items)
+	}
 	s.items = make([]libEntry, len(msg.items))
 	for i, it := range msg.items {
 		s.items[i] = libEntry{LibraryItem: it}

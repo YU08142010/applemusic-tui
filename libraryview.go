@@ -28,15 +28,15 @@ const (
 	secSongs
 	secMade
 	secRecent
-	secRadio
 	secCharts
+	secRadio
 	secVideos // shown after Songs, when videos are on
 	secCount
 )
 
 var (
-	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts", "Music Videos"}
-	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts", "videos"}
+	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Charts", "Radio", "Music Videos"}
+	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "charts", "radio", "videos"}
 )
 
 // How deep into the library the cursor is.
@@ -75,7 +75,6 @@ type libraryView struct {
 	cover  image.Image // of the open album or playlist
 	shuf   bool        // the Shuffle button is the chosen one
 
-	chartSongs []libEntry             // behind the charts' Top Songs
 	covers     map[string]image.Image // of the charts, nil while on the way
 	coverRetry map[string]float64     // m.t when a cover that failed is asked for again
 
@@ -94,6 +93,7 @@ type (
 		id    string
 		items []engine.LibraryItem
 		err   error
+		again bool // read over what is shown, after a change
 	}
 )
 
@@ -301,10 +301,12 @@ func (m *model) libraryList(msg libraryListMsg) {
 	if list := shown.entries(); msg.sec == l.sec && l.sel >= 0 && l.sel < len(list) {
 		id, head = list[l.sel].ID, list[l.sel].head
 	}
-	l.lists[msg.sec] = sortEntries(msg.sec, msg.items)
-	if msg.sec == secCharts {
-		l.lists[msg.sec] = l.gatherCharts(l.lists[msg.sec])
+	items := msg.items
+	switch msg.sec {
+	case secPlaylists, secAlbums, secSongs, secRecent: // the store's lists keep theirs
+		items = m.withoutGone(items)
 	}
+	l.lists[msg.sec] = sortEntries(msg.sec, items)
 	l.loaded[msg.sec], l.errs[msg.sec] = true, ""
 	shown = *l
 	shown.level = levelList
@@ -314,8 +316,11 @@ func (m *model) libraryList(msg libraryListMsg) {
 }
 
 func (l *libraryView) gotTracks(msg libraryTracksMsg) {
-	if !l.busy || msg.id != l.opened.ID {
+	if (!l.busy && !msg.again) || msg.id != l.opened.ID {
 		return
+	}
+	if msg.again && msg.err != nil {
+		return // the list that is there stays
 	}
 	l.busy = false
 	if msg.err != nil {
@@ -365,7 +370,7 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 		return m.playVideo(e.Track)
 	case "song":
 		all, at := l.playList()
-		if songs := songsOnly(all, at); len(songs) < len(all) { // a chart lists albums too
+		if songs := songsOnly(all, at); len(songs) < len(all) { // recently played lists albums too
 			return m.playLibrary(songs, slices.IndexFunc(songs, func(s libEntry) bool { return s.ID == e.ID }), sectionNames[l.sec])
 		}
 		return m.playLibrary(all, at, "Songs")
@@ -382,15 +387,31 @@ func (m model) openEntry(e libEntry) (tea.Model, tea.Cmd) {
 	if e.Kind == "artist" {
 		return m, nil
 	}
-	if e.Kind == "chart" { // its songs came with the charts
-		l.tracks, l.busy = l.chartSongs, false
-		return m, l.coverCmd()
-	}
+	return m, m.readTracks(e, false)
+}
+
+func (m model) readTracks(e libEntry, again bool) tea.Cmd {
 	eng := m.eng
-	return m, func() tea.Msg {
+	return func() tea.Msg {
 		items, err := eng.LibraryTracks(e.Kind, e.ID)
-		return libraryTracksMsg{e.ID, items, err}
+		return libraryTracksMsg{e.ID, items, err, again}
 	}
+}
+
+// changed reads again what is on screen after something was written to the
+// library, so that it shows at once.
+func (m *model) changed() tea.Cmd {
+	m.added()
+	m.lib.turn++
+	m.lib.asked = [secCount]bool{}
+	if !m.lib.open {
+		return nil // the tab reads again when it is shown
+	}
+	cmds := []tea.Cmd{m.loadLibrary()}
+	if o := m.lib.opened; m.lib.level == levelOpen && strings.HasPrefix(o.ID, "p.") && !m.lib.busy {
+		cmds = append(cmds, m.readTracks(o, true))
+	}
+	return tea.Batch(cmds...)
 }
 
 // playsOnEnter is whether ↵ would start audio rather than open a list.
@@ -614,7 +635,7 @@ func (m model) listBody(l libraryView, focused bool, w, height int) string {
 }
 
 func (m model) libraryRow(l libraryView, e libEntry, w int, selected bool) string {
-	album := l.level == levelOpen && (l.opened.Kind == "album" || l.opened.Kind == "chart") // numbered
+	album := l.level == levelOpen && l.opened.Kind == "album" // numbered
 	lead, by, dur := "  ", "", ""
 	if album {
 		number := "   "

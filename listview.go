@@ -41,7 +41,7 @@ type listArtMsg struct {
 
 // hasCover is whether what is open is an album or playlist.
 func (l libraryView) hasCover() bool {
-	return l.level == levelOpen && (l.opened.Kind == "album" || l.opened.Kind == "playlist" || l.opened.Kind == "chart")
+	return l.level == levelOpen && (l.opened.Kind == "album" || l.opened.Kind == "playlist")
 }
 
 // hasButtons is whether Play and Shuffle stand above the list: over any list of

@@ -163,6 +163,8 @@ const libraryPagesJS = `(async () => {
   if (path.startsWith('/v1/catalog/')) {
     data = data.filter((x) => x.type === 'songs' && x.attributes && x.attributes.playParams);
   }
+  // A playlist just deleted is still listed for a while, with only its id.
+  data = data.filter((x) => x.attributes && x.attributes.name);
   if (!window.__amtuiVideo) data = data.filter((x) => !/music-videos/.test(x.type));
   return JSON.stringify({ items: data.map((x) => {
     const a = x.attributes || {};

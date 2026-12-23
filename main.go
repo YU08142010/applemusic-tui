@@ -274,8 +274,9 @@ type model struct {
 	// search overlay
 	// see songmenu.go, features.go
 	menu      *popupMenu
-	doomed    *deletion       // asked about before it is deleted
-	favs      map[string]bool // songs marked as favorites
+	doomed    *deletion          // asked about before it is deleted
+	gone      map[string]float64 // deleted, and when: see gone.go
+	favs      map[string]bool    // songs marked as favorites
 	favAsked  map[string]bool
 	muteFrom  int           // the level M took away
 	sleepAt   time.Time     // when the sleep timer pauses
@@ -936,7 +937,11 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note, m.noteAt = msg.note, m.t
 		}
 		m.readLibraryAgain()
-		cmd := m.panelFetch()
+		var lib tea.Cmd
+		if msg.note != "" { // a favorite mark changes no list
+			lib = m.changed()
+		}
+		cmd := tea.Batch(lib, m.panelFetch())
 		return m, cmd
 	case panelMsg:
 		m.gotPanel(msg)
@@ -975,6 +980,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.libraryList(msg)
 		return m, m.askFavorites()
 	case libraryTracksMsg:
+		msg.items = m.tracksKept(msg)
 		m.lib.gotTracks(msg)
 		if msg.id == m.lib.opened.ID {
 			return m, tea.Batch(m.lib.coverCmd(), m.askFavorites())
