@@ -13,7 +13,7 @@
 `amtui` is a terminal Apple Music player — a full TUI client with catalog
 search, a live audio spectrum visualizer and synced lyrics, running on
 **Linux**. It drives the official Apple Music web player inside a
-hidden Chromium, so playback is the real thing. No DRM hacks: the browser plays
+hidden Google Chrome, so playback is the real thing. No DRM hacks: the browser plays
 the audio legally, amtui just gives it a terminal face.
 
 ## Why amtui
@@ -25,7 +25,7 @@ player through MusicKit:
   artists straight from MusicKit — no desktop app in the loop.
 - **A real spectrum visualizer.** Actual PCM of what amtui is playing through an
   FFT, not a decorative animation.
-- **Synced lyrics** from Apple Music (LRCLIB as a fallback), with the album cover rendered next to them.
+- **Synced lyrics** from Apple Music (LRCLIB as a fallback).
 - **Sign in from the terminal.** Email, password and verification code go into
   Apple's own sign-in form; a browser window takes over when that form asks for
   anything else.
@@ -54,9 +54,11 @@ player through MusicKit:
 - **Sleep timer and notifications** — `t` pauses after 15 or 30 minutes or at
   the end of the song. Each new song is announced with `notify-send`, if you
   have it (`[ui] notify = false` to stop).
+- **Music videos** — optional, played in a window of their own beside the
+  terminal ([how](#music-videos)).
 - **Artist pages** — an artist found by search has a page with a photo, a short
   biography, top songs, albums and singles. `MORE` pops up the whole biography.
-- **Search suggestions** — offered under the box while you type.
+- **Live search** — results appear while you type.
 - **Resume** — the last queue, song and position come back, stopped, at the
   next start (`[playback] resume = false` to start empty).
 - **Long names** — scroll in the transport bar and on the selected and playing
@@ -66,7 +68,8 @@ player through MusicKit:
 - **Queue** — says what it was made from, with what is playing, what you chose
   to play next and the rest kept apart. Jump to any track, append to it, or play
   a song, album or playlist next. Replacing the queue while songs are waiting to
-  play next asks first.
+  play next asks first, and so does clearing what is up next or the whole queue
+  from the `:` list.
 - **Albums and playlists** — opened with their cover, `Play` and `Shuffle` (marked while shuffle is on), and
   albums in track order, disc by disc.
 - **Live visualizer** — what is actually playing: the PCM of amtui's own
@@ -74,23 +77,38 @@ player through MusicKit:
   4096-sample Hann-window FFT into 32 bands (denser at low frequencies), 30 fps.
   PipeWire/PulseAudio monitor. Falls
   back to a clearly labeled simulated animation when live capture is
-  unavailable. Three looks, cycled with `v`: Winamp-style **bars**, a spinning
-  **torus** whose tube corrugates with the spectrum, and a wireframe **sphere**
-  that turns slowly and pumps with the bass.
+  unavailable. Sixteen looks, cycled with `v`: Winamp-style **bars**, a spinning
+  **torus**, a wireframe **sphere**, waveforms, a spectrogram, VU meters, fire,
+  a starfield and more; choose which ones and where to start.
 - **Synced lyrics** — timestamped lines from Apple Music, with
-  [LRCLIB](https://lrclib.net) as a fallback (no API keys) and the album cover
-  beside them: a real image on sixel terminals, half blocks elsewhere.
+  [LRCLIB](https://lrclib.net) as a fallback (no API keys), and Apple's
+  translation under each line if you ask for one. Lines are lit word by word
+  where Apple times the words. The timing can be shifted from the `:` list, for
+  speakers that sound late.
+- **Command palette** — `:` lists every action; type part of its name or another
+  word for it. Your own commands and keys go in the config file.
+- **Output device** — `:` → Output device moves amtui's own sound to another output (PipeWire).
+  Other applications stay where they are, and the system remembers the choice;
+  "Default" gives it up and follows the system's output again.
+- **Player layout** — place and size the Player tab's panels in a config file,
+  name several layouts and switch between them with `L`.
+- **More panels** — the album, discography, credits, clock, big lyrics, what you
+  have listened to and [others](#more-panels).
+- **Player bar** — four rows with the cover, or two (`[ui] player_bar`).
+- **Screensaver** — optional: the cover and lyrics over the whole screen when
+  nothing is pressed.
 - **Last.fm scrobbling** — optional, off until you set it up. Counts time
   actually listened, so seeking to the end does not scrobble a track.
 - **MPRIS** — media keys, panel widgets, lock screens and `playerctl`
   drive it like any desktop player. Appears automatically when there is a
   session bus.
 - **Themes** — built-in palettes picked in a config file, or the colors your system already uses, overridable per
-  color there, plus an `auto` mode that pulls the accent from the artwork.
+  color there, plus an `auto` mode that pulls the accent from the artwork and
+  separate themes for day and night.
 - **Transport** — play/pause, next/prev, seek, system volume, shuffle, repeat, and a
   progress bar.
-- **10-band equalizer** — real Web Audio filters on the playback chain, `Q` to
-  pop it up over the screen. `P` lists the presets and your own mix; `Auto`
+- **10-band equalizer** — real Web Audio filters on the playback chain, `:` →
+  Equalizer to pop it up over the screen. `P` lists the presets and your own mix; `Auto`
   picks the preset for the genre of each song, `b`
   switches it off and on to compare, and a click or the wheel sets a band. The
   volume is pulled down as far as the boosts need, and everything is kept across
@@ -107,16 +125,20 @@ amtui remote-controls it:
 
 ```
 ┌──────────────┐   chromedp (CDP)   ┌───────────────────────────┐
-│  amtui (Go)  │ ◄────────────────► │ hidden Chromium           │
+│  amtui (Go)  │ ◄────────────────► │ hidden Google Chrome      │
 │  Bubble Tea  │                    │ music.apple.com, signed in│
 └──────────────┘                    │ window.MusicKit (JS API)  │
                                     └───────────────────────────┘
 ```
 
-One Go binary. It spawns a hidden Chromium with a persistent profile in
+One Go binary. It spawns a hidden Google Chrome with a persistent profile in
 `~/.config/amtui/chrome` and talks to `window.MusicKit` in page context —
 search, queue, play/pause, seek, now playing. No DOM scraping. Audio goes out
 through the system mixer (the web player serves AAC 256; no lossless).
+
+Chrome opens no debugging port. amtui and its browser talk over two pipes that
+only they hold, so other users of the computer cannot connect to the signed-in
+browser. A program running as you still can read what you can.
 
 <a id="requirements"></a>
 
@@ -160,7 +182,7 @@ Run the test suite with `make test`, or `make verify` for the full check.
 
 ## First run
 
-1. Launch `./amtui`.
+1. Launch `amtui` (`./amtui` if you built it by hand).
 2. Type your Apple Account email, password and verification code when asked.
    What you type passes through amtui into Apple's sign-in form, which runs in
    the player's browser. It is held in memory only and is not written to any
@@ -193,27 +215,67 @@ captcha, a passkey or anything else amtui does not know.
 | --- | --- |
 | `Space` | Play / pause |
 | `n` / `p` | Next track / start the song again, or the previous one in its first 3 seconds |
-| `1` / `2` | Player tab / Library tab |
-| `Tab` | Switch focus: panels → lyrics → transport |
-| `h` / `l` | The same as `←` / `→` |
+| `g` | Switch between the Player and Library tabs |
+| `Tab` | Switch focus: queue or Library → lyrics → layout panels → transport |
 | `j` `k` / `↓` `↑` | Panels: move selection · Lyrics: move through the lines · Transport: system volume down / up |
 | `Enter` | Queue: play the selected track · Library: open, or play the list from the selected song · Lyrics: jump to the line |
 | `Esc` | Close what was opened from search · Library: back one level |
-| `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` · Library: move between the menu and the list |
+| `←` / `→` or `h` / `l` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` · Library: move between the menu and the list |
 | `A` / `a` | Play the selected song, album or playlist next / last |
 | `x` | Queue: remove the selected upcoming song |
 | `Shift` + `↑` / `↓` | Queue: move the selected upcoming song |
 | `m` | Menu for the selected song, else the playing one: album, artist, library, favorite, playlist, station, info, delete. Also on an album or playlist |
+| `f` | Filter the Library list, album or playlist shown |
 | `M` | Mute / unmute |
 | `t` | Sleep timer |
-| `u` | Account and sign out |
 | `s` | Toggle shuffle; songs chosen to play next stay next |
 | `r` | Cycle repeat mode |
 | `?` | Show every key |
-| `v` | Cycle visualizer: bars → torus → sphere |
-| `R` | Reload the web player if it wedges |
+| `v` | Cycle the visualizer |
+| `L` | Layouts: `↑` `↓` or `L` previews, a number or `Enter` keeps, `Esc` goes back |
+| `:` | Every action by name: type to filter, `Enter` runs it. Other words and near spellings work, as do `volume 40`, `seek 1:30`, `sleep 20` (minutes; also `90s`, `1h`). What fits the moment is listed first, with its key and state |
 | `/` | Type in the search box at the top (or click it); results drop down over the player, `Esc` closes them |
 | `q` / `Ctrl+C` | Quit: `q` asks first, `Ctrl+C` quits at once |
+
+### Only in the `:` list
+
+These have no key; type part of the name after `:`.
+
+| Command | Action |
+| --- | --- |
+| Clear up next, Clear queue | Keep only the playing song, or empty the queue and stop; both ask first |
+| Theme, Visualizer, Layout, Clock | Choose one by name; a theme or clock style chosen here lasts until amtui quits |
+| Equalizer | `←` `→` band, `↑` `↓` gain, `P` presets, `b` off / on, `0` flat, `Esc` close |
+| Output device | Where amtui's sound goes; volume keys follow it |
+| Account, Sign out | Who is signed in |
+| Reload player | Reload the web player if it wedges |
+| Translation on / off | Hide or show the lyrics translation |
+| Video size | With `[ui] video` |
+| Lyrics timing: earlier / later / reset | Shift lyrics and beats in steps of 0.1 s (kept) |
+| Settings | Edit `config.toml` in `$VISUAL` or `$EDITOR`; applied on return |
+| Reload settings, Check settings | Apply `config.toml` again, or list its mistakes. `[browser]`, `[apple]`, `[playback] autoplay`, `[ui] video` and `[artwork] mosaic` need a restart |
+| Restart amtui | Start again, with the queue, song and position |
+| Copy link, Open in browser | The Apple Music page of the playing or selected item |
+| Save queue as playlist | Asks for a name, then asks before adding it to your library |
+| Shuffle library | Play all your songs, shuffled |
+| Clear search history | Asks first |
+| About amtui | Version and where the config file is |
+
+### Your own keys
+
+Every key above that does something can be changed in a `[keys]` section of the
+config file: `action = "key"` or `action = ["key", "key"]`. What is not set keeps
+its key, and `Esc`, `Enter`, the arrows and `Ctrl+C` cannot be given away. An
+action of the `:` list above can be given a key too, for example
+`reload = "R"`. The
+help, the hints and the `:` list show your keys.
+[`docs/config.example.toml`](docs/config.example.toml) lists every action.
+
+### Your own commands
+
+A `[commands]` section names one action, or several, for the `:` list, as in
+`night = ["volume 20", "sleep 45"]`. See
+[`docs/config.example.toml`](docs/config.example.toml).
 
 ### Mouse
 
@@ -232,8 +294,8 @@ is empty it lists what you chose before (kept in `~/.config/amtui/history`).
 
 | Key | Action |
 | --- | --- |
-| typing | Edit the query |
-| `Enter` | In input: search · In list: play the song, or open the album, playlist or artist on the right |
+| typing | Edit the query; the results follow as you pause |
+| `Enter` | In input: move to the results · In list: play the song, or open the album, playlist or artist on the right |
 | `↓` `↑` / `j` `k` | Move through results (`↓` from the input dives into the list) |
 | `a` / `A` | Add to the end of the queue / play next |
 | `m` | Menu for the chosen result |
@@ -252,14 +314,37 @@ it (`Esc` comes back to the page), and `Esc` closes the page.
 It listens to amtui's own browser only, ahead of the system volume, so other
 applications do not move it and neither does turning the volume down.
 
-Press `v` to cycle three shapes; the choice is remembered in
-`~/.config/amtui/vizmode`.
+Press `v` to cycle the looks; the choice is remembered in
+`~/.config/amtui/vizmode`. To begin every start with the same one, set
+`visualizer_style` under `[ui.layout]`. To have `v` go through only some of them,
+in an order of your own, name them:
+
+```toml
+[visualizer]
+styles = ["bars", "mirror", "wave", "vu"]
+```
 
 | Mode | What it draws |
 | --- | --- |
 | `bars` | 32-band spectrum with peak-hold markers. The default. |
 | `torus` | A spinning donut. Its tube thickness at each angle comes from the band that owns that slice of the ring, so the shape corrugates with the spectrum. |
 | `sphere` | A wireframe globe of latitude rings and meridians, shaded by depth. Frequency maps to latitude symmetrically, so the bass swells its waist. |
+| `mirror` | Bars growing up and down from the middle line, the low notes at the centre. |
+| `wave` | The waveform as a thin braille line. |
+| `wave_filled` | The waveform as a solid shape. |
+| `spectrogram` | Time running right to left, low notes at the bottom, shaded `░▒▓█`. |
+| `radial` | The spectrum as spokes around a ring. |
+| `ellipse` | Rings one inside another, low notes inside, each bent by its part of the spectrum. |
+| `lorenz` | A trail running along the butterfly-shaped Lorenz curve. |
+| `particles` | Sparks thrown up from the bottom, higher where the band is loud. |
+| `starfield` | Stars coming at you, faster when it is loud and streaked on a beat. |
+| `waterfall` | Characters raining down, in longer runs where it is loud. |
+| `fire` | Flames along the bottom, the bass in the middle. |
+| `pulse` | Rings leaving the middle on the bass. |
+| `vu` | A level meter each for the left and right channel. |
+
+All of them hold still while nothing plays, apart from the slow turn of the
+3D shapes.
 
 The two 3D shapes answer the beat differently. The torus answers with motion: a
 bass kick speeds its spin up. The sphere answers with size — it turns at about a
@@ -272,11 +357,34 @@ riding 6 dB above the sustained bass moves the absolute number by a tenth and
 across a track the low end sits high and nearly flat — driving anything from it
 leaves the shape sitting still.
 
-The bars do neither; they are the spectrum itself. Independent of the mode, the
+Independent of the mode, the
 panel borders pulse with the bass — `visualizer.pulse` turns that off.
 
 Both 3D shapes are plain ASCII over the same 32 bands the bars use, so they cost
 no extra audio work and follow the active theme's accent colors.
+
+## Music videos
+
+With `[ui] video = true`, music videos show up in search results, on artist
+pages and as a Music Videos section of the Library. With `false` they are not
+asked for, and those inside an album or playlist are passed over.
+
+A video plays in a window that holds only the picture; the usual keys control
+it. It is out of sight while songs play. On Hyprland it opens as a tile beside
+the terminal amtui runs in, without taking the keyboard; `:` → Video size changes how much
+of the screen it takes, and amtui has its room back when the video ends. The
+tile takes no more than amtui can spare; where that is too little, the video
+floats in the bottom right corner instead. A
+terminal inside tmux or a similar server cannot be found, so the tile then
+opens on the workspace in use. Elsewhere it is an ordinary window that amtui
+asks to be shown or minimised, Video size makes it fullscreen, and it may appear for a
+moment when amtui starts. Closing the window quits the player's browser.
+
+With no display, as over SSH, amtui starts without music videos and says so.
+
+The player then needs a browser with a window, so `[browser] headless` has no
+effect. The equalizer does not apply to videos, and the queue that resume
+brings back holds songs only.
 
 ## MPRIS
 
@@ -330,6 +438,11 @@ signing in from the terminal is not possible. To use a normal window moved out o
 Lyrics come from Apple Music. Only when it has none is the artist and title sent
 to [LRCLIB](https://lrclib.net).
 
+`lyrics_translation` under `[ui]`, a language such as `"ja"` or `"en-US"`, puts
+Apple's translation under each line, and `:` → Translation hides and shows it. Apple has
+translations for some songs and languages only; the rest show the original
+alone.
+
 ## Country and language
 
 The store used is your account's country. `country` under `[apple]` can choose
@@ -371,6 +484,16 @@ restart:
 name = "tokyonight"
 ```
 
+`day` and `night` under `[theme]` name a theme for each, switched at
+`day_starts` and `night_starts` while amtui runs. Set one or both; the one left
+out uses `name`.
+
+```toml
+[theme]
+day = "catppuccin"
+night = "tokyonight"
+```
+
 `system` takes the colors in use when amtui starts: those of the Omarchy theme,
 or, without Omarchy, the terminal's text, background and blue.
 
@@ -392,12 +515,21 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | Setting | Values (default first) | Effect |
 | --- | --- | --- |
 | `[ui] start_tab` | `player`, `library` | Tab shown at start |
+| `[ui] screensaver` | `false`, `true` | Cover and lyrics over the whole screen when nothing is pressed |
+| `[ui] screensaver_after` | `5`, `1`–`240` | Minutes before the screensaver |
+| `[ui] lyrics_translation` | unset, or a language such as `ja` | Apple's translation under each lyric line, for the songs that have one |
+| `[ui] video` | `false`, `true` | [Music videos](#music-videos) in search, artist pages and the Library, played in a window of their own |
+| `[theme] day`, `night` | unset, a theme name | Themes switched by the clock; the unset one uses `name` |
+| `[theme] day_starts`, `night_starts` | `07:00`, `19:00` | When each begins |
 | `[ui] show_queue`, `show_lyrics` | `true`, `false` | Hide a panel; the rest takes its room |
 | `[visualizer] enabled` | `true`, `false` | Hide the visualizer |
+| `[visualizer] styles` | all of them, or a list | The looks `v` goes through, in that order |
 | `[ui] queue_width` | `42`, `25`–`60` | Width of the left column, in percent |
 | `[ui] border` | `rounded`, `square`, `double`, `none` | Shape of the borders |
 | `[ui] time` | `total`, `remaining` | What stands after the progress bar |
+| `[ui] clock_style` | `dots`, `ascii`, `text` | Figures of the clock panel; a small panel shows `text` |
 | `[ui] show_hints` | `true`, `false` | Key hints at the bottom right |
+| `[ui] player_bar` | `large`, `compact` | Four-row player bar with the cover (a real image on sixel terminals, half blocks elsewhere), or two rows with no cover (always two below 80×28) |
 | `[ui] library` | all sections, or a list | Library sections shown, in that order |
 | `[ui] start_section` | a section name | Library section chosen at start |
 | `[ui] scroll_titles` | `true`, `false` | Scroll long names, or cut them |
@@ -408,6 +540,43 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | `[ui] confirm_quit` | `true`, `false` | Ask before `q` quits |
 | `[ui] notify` | `true`, `false` | Notification for each new song |
 | `[playback] seek_seconds` | `5` | How far the arrows seek |
+| `[ui.layout] columns` or `rows` | the standard layout | Where the Player tab's panels go, see below |
+| `[ui.layout] visualizer_style` | the last one chosen | A look to begin every start with |
+
+### Player layout
+
+`[ui.layout]` places the Player tab's panels — `queue`, `lyrics`, `visualizer`
+— and `space` for blanks, in columns (with `widths`) or in rows (with
+`heights`):
+
+```toml
+[ui.layout]
+columns = [["space"], ["visualizer 60", "lyrics 40"], ["space"], ["queue"]]
+widths = [0, 40, 0, 30]
+```
+
+Numbers are percentages of the area between the tabs and the player bar; 0 or
+no number is an equal share of the rest, and a panel not named is hidden. A
+number after a name is its height in a column, or width in a row. `width=` with
+`left`, `center` or `right` makes a panel narrower than its column
+(`"visualizer 60 width=50 right"`); in rows it is `height=` with `top`,
+`center` or `bottom`.
+
+A list inside a group is split the other way, side by side in a column and
+stacked in a row, to any depth. It takes its share like an entry without a
+number, and the numbers inside it are percentages of that group, not of the
+whole area:
+
+```toml
+[ui.layout]
+columns = [["queue"], ["visualizer 60", ["lyrics", "space 25"]]]
+widths = [30, 70]
+```
+
+It takes the place of `show_queue`, `show_lyrics`,
+`queue_width` and `[visualizer] enabled`. An opened album or artist stands where
+the lyrics and visualizer are. A terminal too small for the layout shows the
+named panels the standard way.
 
 `[equalizer.genres]` chooses the `Auto` preset for a genre. See
 [`docs/config.example.toml`](docs/config.example.toml).
@@ -416,6 +585,60 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | --- | --- |
 | `AMTUI_CONFIG_DIR` | Config directory (default `~/.config/amtui`). The sign-in stays in `~/.config/amtui/chrome` |
 | `AMTUI_DEBUG` | Run the browser in a visible window |
+
+### More panels
+
+A layout can also name these. They are shown only there, and what they show is
+read from Apple Music only while they are on the screen.
+
+| Panel | Shows |
+| --- | --- |
+| `cover` | The playing song's cover |
+| `info` | Album, release date, genre and composer of the song |
+| `artist` | The artist's biography |
+| `album` | The tracks of the playing album |
+| `equalizer` | The equalizer |
+| `clock` | The time and the sleep timer, in the `clock_style` look |
+| `stats` | Today's listening and your days in a row |
+| `big_title`, `big_lyric` | The title, or the current lyric line, in large letters |
+| `favorites` | The library's favorite songs |
+| `credits` | Who performed, wrote and produced the song |
+| `editorial` | Apple's note about the album |
+| `discography` | The artist's albums and singles by year |
+| `key_tempo` | Apple's tempo and key of the song, with its beats lit in time |
+| `recently_added` | What was last added to your library |
+| `shuffle_pick` | One song of your library at random; `↑↓` picks another |
+| `most_played` | The songs you have played most and the artists you have heard longest |
+| `rediscover` | Songs you played more than once, not heard for 30 days |
+| `heatmap` | A year of listening by day, like GitHub's contribution graph |
+| `logo` | The name in the letters of the start screen |
+
+`stats`, `heatmap`, `most_played` and `rediscover` use a
+record that amtui keeps itself, in `~/.config/amtui/stats`. It is written only
+while a layout has one of these panels, holds only what amtui played from then
+on, stays on this computer and is deleted when you sign out.
+
+`Tab` reaches `album`, `equalizer`, `favorites`, `credits`, `editorial`,
+`discography`, `recently_added`, `shuffle_pick`, `rediscover` and
+`most_played`; `↑↓`, `Enter`, `m` and the mouse
+work there. In the `equalizer` panel `←` `→` choose a band, `↑` `↓` change it,
+and `P`, `b` and `0` work as in the popup. `Esc` goes back to the queue.
+
+### Several layouts
+
+`[ui.layout]` is the standard layout. Name more, written the same way, and `L`
+lists them, showing each behind the list as you move; the last one kept comes
+back at the next start.
+
+```toml
+[ui.layouts.work]
+columns = [["queue"], ["album", "discography"], ["clock"]]
+
+[ui.layouts.big]
+rows = [["big_title"], ["big_lyric"]]
+visualizer_style = "fire"
+```
+
 
 ## Development
 

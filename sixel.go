@@ -38,11 +38,31 @@ type graphics struct {
 	// painted remembers finished lines: a strip is kilobytes long, and most
 	// lines are the same from one frame to the next.
 	painted map[string]paintedLine
+
+	// frame counts the frames painted; rows is what each screen line has had
+	// of covers, and since when.
+	frame int
+	rows  map[int]shownRow
 }
 
+type shownRow struct {
+	slots []slot
+	at    []int
+	since int
+}
+
+// A cover is sent with the frames just after its line changed, in case the
+// renderer drops some, and now and then after that, in case the terminal was
+// cleared behind amtui's back.
+const (
+	coverHold    = 6
+	coverRefresh = 60
+)
+
 type paintedLine struct {
-	slots []slot // the placements the line was painted with
-	out   string
+	slots     []slot // the placements the line was painted with
+	at        []int  // the column of each
+	kept, all string // without and with the draw commands
 }
 
 type slot struct {
@@ -81,48 +101,105 @@ func (g *graphics) place(img image.Image, cols, rows int) []string {
 	return out
 }
 
-// paint blanks the placeholders and appends the draw commands to their lines.
-// Appending, rather than drawing in place, keeps every line's measured width, so
-// the renderer does not erase the end of it.
+// paint takes the placeholders out and, when the line needs it, appends the
+// draw commands to it. At other times the cursor only steps over a cover's
+// cells, so that a line rewritten for what stands beside the picture leaves the
+// picture there.
 func (g *graphics) paint(view string) string {
+	g.frame++
+	if g.rows == nil {
+		g.rows = map[int]shownRow{}
+	}
 	lines := strings.Split(view, "\n")
 	for i, line := range lines {
 		if !strings.ContainsFunc(line, isPlaceholder) {
+			delete(g.rows, i)
 			continue
 		}
 		// The same placeholders can stand for another cover in this frame.
-		if p, ok := g.painted[line]; ok && slices.Equal(p.slots, g.used(line)) {
-			lines[i] = p.out
-			continue
-		}
-		var out, draws strings.Builder
-		runes := []rune(line)
-		for j := 0; j < len(runes); {
-			r := runes[j]
-			if !isPlaceholder(r) {
-				out.WriteRune(r)
-				j++
-				continue
+		p, ok := g.painted[line]
+		if !ok || !slices.Equal(p.slots, g.used(line)) {
+			p = g.draw(line)
+			if g.painted == nil || len(g.painted) >= 256 {
+				g.painted = map[string]paintedLine{}
 			}
-			n := 1
-			for j+n < len(runes) && runes[j+n] == r {
-				n++
-			}
-			// A clipped cover is left blank: a strip cannot be drawn partly.
-			if k := int(r - placeholderBase); k < len(g.slots) && g.slots[k].cols == n {
-				// Save cursor, go to the column, draw, restore.
-				fmt.Fprintf(&draws, "\x1b7\x1b[%dG%s\x1b8", lipgloss.Width(out.String())+1, g.slots[k].strip)
-			}
-			out.WriteString(strings.Repeat(" ", n))
-			j += n
+			g.painted[line] = p
 		}
-		lines[i] = out.String() + draws.String()
-		if g.painted == nil || len(g.painted) >= 256 {
-			g.painted = map[string]paintedLine{}
+		row, ok := g.rows[i]
+		if !ok || !slices.Equal(row.slots, p.slots) || !slices.Equal(row.at, p.at) {
+			row = shownRow{p.slots, p.at, g.frame}
+			g.rows[i] = row
 		}
-		g.painted[line] = paintedLine{g.used(line), lines[i]}
+		lines[i] = p.kept
+		if age := g.frame - row.since; age < coverHold || age%coverRefresh == 0 {
+			lines[i] = p.all
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// draw is a line with covers in it, painted both ways.
+func (g *graphics) draw(line string) paintedLine {
+	// out wipes a cover's cells before the draw, as old text would show
+	// through the margins of a picture; kept steps over them.
+	var out, kept, draws strings.Builder
+	p := paintedLine{slots: g.used(line)}
+	col := 0                // what the line holds so far, in cells
+	skipped, spare := 0, -1 // cells stepped over, and a column of text
+	runes := []rune(line)
+	var held strings.Builder
+	flush := func() {
+		out.WriteString(held.String())
+		kept.WriteString(held.String())
+		if spare < 0 && lipgloss.Width(held.String()) > 0 {
+			spare = col
+		}
+		col += lipgloss.Width(held.String())
+		held.Reset()
+	}
+	for j := 0; j < len(runes); {
+		r := runes[j]
+		if !isPlaceholder(r) {
+			held.WriteRune(r)
+			j++
+			continue
+		}
+		n := 1
+		for j+n < len(runes) && runes[j+n] == r {
+			n++
+		}
+		flush()
+		// A clipped cover is left blank: a strip cannot be drawn partly.
+		if k := int(r - placeholderBase); k < len(g.slots) && g.slots[k].cols == n {
+			// Save cursor, go to the column, draw, restore.
+			fmt.Fprintf(&draws, "\x1b7\x1b[%dG%s\x1b8", col+1, g.slots[k].strip)
+			fmt.Fprintf(&kept, "\x1b[%dC", n)
+			p.at = append(p.at, col)
+			skipped += n
+		} else {
+			kept.WriteString(strings.Repeat(" ", n))
+			if spare < 0 {
+				spare = col
+			}
+		}
+		out.WriteString(strings.Repeat(" ", n))
+		col += n
+		j += n
+	}
+	flush()
+	p.kept = kept.String()
+	switch {
+	case skipped == 0:
+	case spare < 0: // nothing but covers: there is nowhere to make up the width
+		p.kept = out.String() + draws.String()
+	default:
+		// The renderer erases to the end of a line it measures as short, which
+		// would take the last column. A space written over and over where text
+		// comes anyway makes up the cells stepped over.
+		p.kept = fmt.Sprintf("\x1b[%dG%s\r", spare+1, strings.Repeat(" \b", skipped)) + p.kept
+	}
+	p.all = out.String() + draws.String()
+	return p
 }
 
 // transparent is the palette index of pixels sixel output leaves untouched; quantize

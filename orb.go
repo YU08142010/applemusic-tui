@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -30,7 +31,19 @@ const (
 	vizBars = iota
 	vizTorus
 	vizSphere
-	vizModes
+	vizMirror
+	vizWave
+	vizWaveFilled
+	vizSpectrogram
+	vizRadial
+	vizEllipse
+	vizLorenz
+	vizParticles
+	vizStarfield
+	vizWaterfall
+	vizFire
+	vizPulse
+	vizVU
 )
 
 const (
@@ -331,7 +344,91 @@ func vizModeFile() string {
 	return filepath.Join(d, "vizmode")
 }
 
-var vizModeNames = [vizModes]string{"bars", "torus", "sphere"}
+// vizKinds is every visualizer, in the order "v" goes through them: a new one is
+// a line here and its constant above.
+var vizKinds = []struct {
+	name string
+	draw func(m model, w, h int) string
+}{
+	vizBars:   {"bars", model.barsPanel},
+	vizTorus:  {"torus", model.torusPanel},
+	vizSphere: {"sphere", model.globePanel},
+
+	vizMirror:      {"mirror", canvasKind(drawMirror)},
+	vizWave:        {"wave", canvasKind(drawWave)},
+	vizWaveFilled:  {"wave_filled", canvasKind(drawWaveFilled)},
+	vizSpectrogram: {"spectrogram", canvasKind(drawSpectrogram)},
+	vizRadial:      {"radial", canvasKind(drawRadial)},
+	vizEllipse:     {"ellipse", canvasKind(drawEllipse)},
+	vizLorenz:      {"lorenz", canvasKind(drawLorenz)},
+	vizParticles:   {"particles", canvasKind(drawParticles)},
+	vizStarfield:   {"starfield", canvasKind(drawStarfield)},
+	vizWaterfall:   {"waterfall", canvasKind(drawWaterfall)},
+	vizFire:        {"fire", canvasKind(drawFire)},
+	vizPulse:       {"pulse", canvasKind(drawPulse)},
+	vizVU:          {"vu", canvasKind(drawVU)},
+}
+
+var vizModes = len(vizKinds)
+
+// keyVizStyles names the visualizers "v" goes through.
+const keyVizStyles = "visualizer.styles"
+
+// vizRotation is the modes "v" goes through, in order: the configured ones, or
+// all of them when none is named.
+func vizRotation(cfg map[string]string) []int {
+	var modes []int
+	for _, name := range sectionList(configString(cfg, keyVizStyles)) {
+		if mode, ok := vizNamed(name); ok && !slices.Contains(modes, mode) {
+			modes = append(modes, mode)
+		}
+	}
+	if len(modes) == 0 {
+		for mode := range vizKinds {
+			modes = append(modes, mode)
+		}
+	}
+	return modes
+}
+
+func (m model) nextVizMode() int {
+	modes := vizRotation(m.cfg)
+	return modes[(slices.Index(modes, m.vizMode)+1)%len(modes)]
+}
+
+func vizNames() []string {
+	names := make([]string, len(vizKinds))
+	for i, k := range vizKinds {
+		names[i] = k.name
+	}
+	return names
+}
+
+// vizNamed is the mode of that name, in any case.
+func vizNamed(name string) (int, bool) {
+	for mode, k := range vizKinds {
+		if strings.EqualFold(k.name, name) {
+			return mode, true
+		}
+	}
+	return 0, false
+}
+
+// keyVizStyle names the visualizer every start begins with.
+const keyVizStyle = "ui.layout.visualizer_style"
+
+// startVizMode is the configured visualizer, else the one last chosen with "v";
+// one that "v" does not go through gives way to the first that it does.
+func startVizMode(cfg map[string]string) int {
+	mode, ok := vizNamed(configString(cfg, keyVizStyle))
+	if !ok {
+		mode = loadVizMode()
+	}
+	if modes := vizRotation(cfg); !slices.Contains(modes, mode) {
+		return modes[0]
+	}
+	return mode
+}
 
 func loadVizMode() int {
 	p := vizModeFile()
@@ -346,12 +443,8 @@ func loadVizMode() int {
 	if name == "orb" {
 		name = "torus" // the torus shipped alone, under the generic name
 	}
-	for mode, known := range vizModeNames {
-		if known == name {
-			return mode
-		}
-	}
-	return vizBars
+	mode, _ := vizNamed(name) // bars, the first, when unknown
+	return mode
 }
 
 // saveVizMode is best-effort: a read-only config dir must not break the UI.
@@ -368,7 +461,7 @@ func saveVizMode(mode int) {
 
 func vizModeName(mode int) string {
 	if mode < 0 || mode >= vizModes {
-		return vizModeNames[vizBars]
+		return vizKinds[vizBars].name
 	}
-	return vizModeNames[mode]
+	return vizKinds[mode].name
 }

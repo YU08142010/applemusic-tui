@@ -132,7 +132,7 @@ func look(ctx context.Context) (screen, error) {
 					r, _, err := runtime.Evaluate(screenJS).WithContextID(world).WithReturnByValue(true).Do(ctx)
 					var raw string
 					var s screen
-					if err == nil && json.Unmarshal(r.Value, &raw) == nil && json.Unmarshal([]byte(raw), &s) == nil {
+					if err == nil && json.Unmarshal(r.Value, &raw) == nil && decode([]byte(raw), &s) == nil {
 						s.frame, s.world = t.Frame.ID, world
 						if n := rank(s, o); n > bestRank {
 							best, bestRank = s, n

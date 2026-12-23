@@ -7,6 +7,7 @@ import (
 	_ "image/png"  // …but decode PNG too rather than fail
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,13 +106,31 @@ func (c *artCache) put(key string, img image.Image) {
 	c.items[key] = img
 }
 
-// renderArtwork draws img into w columns and h rows using the upper half block:
-// the glyph's foreground paints the upper pixel and its background the lower
-// one, so every cell carries two vertical pixels.
+// drawnArt keeps the half blocks of the last covers drawn: making them takes a
+// good part of a frame's time. Only the drawing of the screen touches it.
+var drawnArt = map[coverKey][]string{}
+
+// renderArtwork is artBlocks, made once for a cover and a size.
 func renderArtwork(img image.Image, w, h int) []string {
 	if img == nil || w <= 0 || h <= 0 {
 		return nil
 	}
+	key := coverKey{img: img, cols: w, rows: h}
+	rows, ok := drawnArt[key]
+	if !ok {
+		if len(drawnArt) >= 64 {
+			clear(drawnArt)
+		}
+		rows = artBlocks(img, w, h)
+		drawnArt[key] = rows
+	}
+	return slices.Clone(rows) // callers may write over a row
+}
+
+// artBlocks draws img into w columns and h rows using the upper half block:
+// the glyph's foreground paints the upper pixel and its background the lower
+// one, so every cell carries two vertical pixels.
+func artBlocks(img image.Image, w, h int) []string {
 	b := img.Bounds()
 	if b.Dx() <= 0 || b.Dy() <= 0 {
 		return nil
@@ -135,43 +154,6 @@ func renderArtwork(img image.Image, w, h int) []string {
 		rows[row] = sb.String()
 	}
 	return rows
-}
-
-// artworkMinCols is where a cover stops being worth drawing: below this the
-// half-block sampling is mush, so the lyrics get the whole panel instead.
-const artworkMinCols = 16
-
-// artworkBaseCols is the size the cover always gets when the panel can fit it,
-// even when the song's lines are long. Only growth past it is negotiable.
-const artworkBaseCols = 24
-
-// artworkGap is the breathing room between the cover and the lyrics. One column
-// reads as the text being glued to the artwork's edge.
-const artworkGap = 3
-
-// artworkLayout sizes the cover for a lyrics panel of w columns and h rows.
-// Terminal cells are roughly 1:2, so a square needs cols = 2*rows: the cover is
-// drawn as tall as the panel and only shrinks to leave the lyrics the width
-// they actually use — song lines are short, and a fixed cap left most of a wide
-// panel empty. lyricsWant is that used width; the lyrics never get less than
-// minLyrics. Returns (0, 0) when what is left over is too small to be a cover.
-func artworkLayout(w, h, minLyrics, lyricsWant int) (cols, rows int) {
-	if w <= 0 || h <= 0 {
-		return 0, 0
-	}
-	if lyricsWant < minLyrics {
-		lyricsWant = minLyrics
-	}
-	// Width the cover may take: whatever the lyrics leave over, but never less
-	// than the base size — on a narrow panel one long line would otherwise
-	// squeeze the cover away entirely.
-	free := max(w-artworkGap-lyricsWant, artworkBaseCols)
-	rows = min(h, free/2)
-	cols = rows * 2
-	if cols < artworkMinCols || w-cols-artworkGap < minLyrics {
-		return 0, 0
-	}
-	return cols, rows
 }
 
 func hex2(v uint8) string {

@@ -6,26 +6,28 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YU08142010/applemusic-tui/engine"
 )
 
-var kindNames = map[string]string{"artist": "Artist", "song": "Song", "album": "Album", "playlist": "Playlist"}
+var kindNames = map[string]string{"artist": "Artist", "song": "Song", "album": "Album", "playlist": "Playlist", "video": "Video"}
 
 // curList is what the dropdown lists: the history while the box is empty, the
 // search results once something is typed.
 func (m model) curList() []engine.Track {
 	if strings.TrimSpace(m.sQuery) == "" {
-		return m.history
+		return m.shownHistory()
+	}
+	if m.sBusy { // those there are belong to the search before
+		return nil
 	}
 	return m.sRes
 }
 
-// searchCmd numbers its requests: they run side by side, and the answer to an
-// earlier one can come last.
+// searchCmd asks for what is in the box, under the number of its last change:
+// requests run side by side, and the answer to an earlier one can come last.
 func (m *model) searchCmd() tea.Cmd {
-	m.sSeq++
+	m.sSent = m.sSeq
 	eng, term, seq := m.eng, m.sQuery, m.sSeq
 	return func() tea.Msg {
 		res, err := eng.Search(term)
@@ -36,21 +38,25 @@ func (m *model) searchCmd() tea.Cmd {
 func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	eng := m.eng
 	list := m.curList()
-	switch msg.String() {
+	key := msg.String()
+	if !m.sInput { // in the results, keys are commands
+		key = m.keys.pressed(key)
+	}
+	switch key {
 	case "esc", "ctrl+c":
 		m.searchOpen = false
 	case "enter":
-		if m.sInput {
-			if m.sSug >= 0 && m.sSug < len(m.suggestions()) {
-				return m.useSuggestion(m.sSug)
-			}
-			if strings.TrimSpace(m.sQuery) != "" {
-				m.sBusy, m.sSugDone = true, m.sQuery
+		if !m.sInput {
+			return m.playResult(m.sSel)
+		}
+		if m.sBusy { // no need to wait out the rest
+			m.sDive = true
+			if m.sSent != m.sSeq {
 				cmd := m.searchCmd()
 				return m, cmd
 			}
-		} else {
-			return m.playResult(m.sSel)
+		} else if len(list) > 0 {
+			m.sInput, m.sSel = false, 0
 		}
 	case "/":
 		if m.sInput {
@@ -64,27 +70,14 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.sQuery = string(r[:len(r)-1])
 		}
 	case "up":
-		if m.sInput && m.sSug >= 0 {
-			m.sSug--
-		} else if !m.sInput && m.sSel == 0 && len(m.suggestions()) > 0 {
-			m.sInput, m.sSug = true, len(m.suggestions())-1
-		} else if m.sInput {
-			m.sInput = false // arrow dives from input into the list
-			m.sSel = max(0, min(m.sSel, len(list)-1))
-		} else {
+		if !m.sInput {
 			m.sSel = max(m.sSel-1, 0)
 		}
 	case "down":
-		// the suggestions stand between the box and the results
-		if n := len(m.suggestions()); m.sInput && n > 0 && m.sSug < n-1 {
-			m.sSug++
-		} else if m.sInput && n > 0 && len(list) == 0 {
-			break
-		} else if m.sInput {
-			m.sSug = -1
-			m.sInput, m.sSel = false, 0
-		} else {
+		if !m.sInput {
 			m.sSel = min(m.sSel+1, max(0, len(list)-1))
+		} else if len(list) > 0 {
+			m.sInput, m.sSel = false, max(0, min(m.sSel, len(list)-1))
 		}
 	case "k":
 		if m.sInput {
@@ -107,7 +100,7 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "a", "A":
 		if !m.sInput {
 			if m.sSel < len(list) && list[m.sSel].Kind != "artist" {
-				return m.addToQueue(msg.String() == "a", list[m.sSel], nil, eng.CatalogTracks)
+				return m.addToQueue(key == "a", list[m.sSel], nil, eng.CatalogTracks)
 			}
 		} else {
 			m.sQuery += msg.String()
@@ -123,7 +116,7 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // searchRows is how many results fit under the box without covering the
 // transport.
-func (m model) searchRows() int { return max(1, min(14, m.h-11)-m.sugRows()) }
+func (m model) searchRows() int { return max(1, min(14, m.h-9-m.barRows())) }
 
 // searchStart is the first result shown: the list scrolls with the selection.
 func (m model) searchStart() int {
@@ -140,7 +133,7 @@ const dropResultsRow = 1
 // nothing typed and no history there is no panel.
 func (m model) searchDropdown() string {
 	empty := strings.TrimSpace(m.sQuery) == ""
-	if empty && len(m.history) == 0 {
+	if empty && len(m.shownHistory()) == 0 {
 		return ""
 	}
 	iw := m.searchWidth() - 2
@@ -151,22 +144,11 @@ func (m model) searchDropdown() string {
 
 	var lines []string
 	list := m.curList()
-	for i, term := range m.suggestions() {
-		line := dim.Render("  " + ansi.Truncate(term, iw-2, "…"))
-		if m.sInput && i == m.sSug {
-			line = lipgloss.NewStyle().Background(selBg).Render(pad(pink.Render("▸ ")+colored(fgBright, false, ansi.Truncate(term, iw-2, "…")), iw))
-		}
-		lines = append(lines, line)
-	}
-	if len(lines) > 0 {
-		lines = append(lines, colored(borderDim, false, " "+strings.Repeat("─", max(0, iw-2))))
-	}
 	switch {
 	case m.sBusy && !empty:
 		lines = append(lines, dim.Render(" searching…"))
-	case len(list) == 0 && len(lines) > 0:
 	case len(list) == 0:
-		lines = append(lines, faint.Render(" no results — enter to search"))
+		lines = append(lines, faint.Render(" no results"))
 	default:
 		start := m.searchStart()
 		for i := start; i < min(start+m.searchRows(), len(list)); i++ {
@@ -192,7 +174,7 @@ func (m model) searchDropdown() string {
 			lines = append(lines, line)
 		}
 	}
-	hint := faint.Render(" ↵ open · ↑↓ · m menu · a queue · A next · esc")
+	hint := faint.Render(m.keys.hint(" ↵ open · ↑↓ · m menu · a queue · A next · esc"))
 	if m.note != "" {
 		hint = dim.Render(" " + m.note)
 	}
@@ -213,7 +195,7 @@ func (m model) playResult(i int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	r := list[i]
-	if r.Kind == "song" && m.audioInitializing() {
+	if (r.Kind == "song" || r.Kind == videoKind) && m.audioInitializing() {
 		m.note, m.noteAt = audioInitializingText, m.t
 		return m, nil
 	}
@@ -244,7 +226,6 @@ func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	x := msg.X - m.tabsWidth() - 1 // inside the border
 	row := msg.Y - tabBarH
-	sug := m.sugRows() // the results start below the suggestions
 	height := 0
 	if drop := m.searchDropdown(); drop != "" {
 		height = lipgloss.Height(drop)
@@ -261,8 +242,8 @@ func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.sInput, m.sSel = false, min(m.sSel+1, max(0, len(m.curList())-1))
 		}
 	case tea.MouseButtonRight:
-		i := m.searchStart() + row - dropResultsRow - sug
-		if inside && row >= dropResultsRow+sug && !m.sBusy && i < m.searchStart()+m.searchRows() && i < len(m.curList()) {
+		i := m.searchStart() + row - dropResultsRow
+		if inside && row >= dropResultsRow && !m.sBusy && i < m.searchStart()+m.searchRows() && i < len(m.curList()) {
 			m.sInput, m.sSel = false, i
 			return m.openSongMenu()
 		}
@@ -270,10 +251,8 @@ func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case !inside:
 			m.searchOpen = false
-		case row >= dropResultsRow && row < dropResultsRow+sug-1:
-			return m.useSuggestion(row - dropResultsRow)
-		case row >= dropResultsRow+sug && !m.sBusy:
-			i := m.searchStart() + row - dropResultsRow - sug
+		case row >= dropResultsRow && !m.sBusy:
+			i := m.searchStart() + row - dropResultsRow
 			if i < m.searchStart()+m.searchRows() {
 				return m.playResult(i)
 			}

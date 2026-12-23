@@ -25,7 +25,8 @@ const favoriteMark = "★"
 func (m model) marks(id string, isExplicit bool) string {
 	out := explicit(isExplicit)
 	if m.favs[id] {
-		out += " " + colored(accentHi, false, favoriteMark)
+		// a font may draw the star two cells wide, over the space after it
+		out += " " + colored(accentHi, false, favoriteMark) + " "
 	}
 	return out
 }
@@ -65,7 +66,13 @@ func (m *model) askFavorites() tea.Cmd {
 	for _, t := range m.st.Queue {
 		take(t)
 	}
-	for _, list := range [][]libEntry{m.lib.lists[secSongs], m.lib.lists[secRecent], m.lib.chartSongs, m.lib.tracks, m.page.tracks} {
+	lists := [][]libEntry{m.lib.lists[secSongs], m.lib.lists[secRecent], m.lib.chartSongs, m.lib.tracks, m.page.tracks}
+	if m.pn != nil {
+		for _, s := range m.pn.slots {
+			lists = append(lists, s.items)
+		}
+	}
+	for _, list := range lists {
 		for _, e := range list {
 			take(e.Track)
 		}
@@ -134,8 +141,8 @@ func (m model) toggleMute() (model, tea.Cmd) {
 	case m.st.Volume > 0:
 		m.muteFrom = m.st.Volume
 		return m.changeVolume(-m.st.Volume)
-	case m.muteFrom > 0:
-		return m.changeVolume(m.muteFrom)
+	case m.muteFrom > 0: // back to what it was, also above 100%
+		return m.setVolume(m.muteFrom)
 	}
 	return m, nil
 }
@@ -181,7 +188,7 @@ var sleepChoices = []struct {
 }{{"Off", 0}, {"15 min", 15}, {"30 min", 30}, {"End of song", -1}}
 
 func (m *model) setSleep(minutes int) {
-	m.sleepAt, m.sleepSong = time.Time{}, ""
+	m.sleepAt, m.sleepSong, m.sleepLeft = time.Time{}, "", 0
 	switch {
 	case minutes > 0:
 		m.sleepAt = timeNow().Add(time.Duration(minutes) * time.Minute)
@@ -189,6 +196,10 @@ func (m *model) setSleep(minutes int) {
 		m.sleepSong = m.st.Now.ID
 	}
 }
+
+// endOfSong is how close to its end a song was last seen, at most, for the one
+// after it to have followed by itself.
+const endOfSong = 3 * time.Second
 
 // nextSong stands for the song played next, in sleepSong.
 const nextSong = "next"
@@ -206,8 +217,15 @@ func (m *model) checkSleep(now time.Time) tea.Cmd {
 	}
 	due := !m.sleepAt.IsZero() && !now.Before(m.sleepAt)
 	if m.sleepSong != "" {
+		left := m.st.Dur - m.st.Pos
+		if m.st.Now.ID != m.sleepSong && m.sleepLeft > endOfSong {
+			// another song was chosen before this one ran out: wait for that one
+			m.sleepSong, m.sleepLeft = m.st.Now.ID, 0
+			return nil
+		}
 		// just before the end, or else right after it
-		due = m.st.Now.ID != m.sleepSong || (m.st.Dur > 0 && m.st.Dur-m.st.Pos < 500*time.Millisecond)
+		due = m.st.Now.ID != m.sleepSong || (m.st.Dur > 0 && left < 500*time.Millisecond)
+		m.sleepLeft = left
 	}
 	if !due {
 		return nil

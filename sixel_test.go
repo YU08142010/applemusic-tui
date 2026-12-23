@@ -112,14 +112,14 @@ func TestGraphicsPaintDrawsWhereTheLayoutPutTheCover(t *testing.T) {
 	}
 }
 
-func TestLyricsPanelUsesGraphicsOnlyWhenTheTerminalHasThem(t *testing.T) {
+func TestCoverUsesGraphicsOnlyWhenTheTerminalHasThem(t *testing.T) {
 	m := model{w: 120, h: 40, art: image.NewRGBA(image.Rect(0, 0, 64, 64))}
-	if strings.ContainsFunc(m.lyricsPanel(70, 20), isPlaceholder) {
+	if strings.ContainsFunc(strings.Join(m.cover(m.art, 20, 10), ""), isPlaceholder) {
 		t.Fatal("placeholders without a graphics terminal")
 	}
 	m.gfx = &graphics{cellW: 10, cellH: 20}
 	m.gfx.reset()
-	if !strings.ContainsFunc(m.lyricsPanel(70, 20), isPlaceholder) {
+	if !strings.ContainsFunc(strings.Join(m.cover(m.art, 20, 10), ""), isPlaceholder) {
 		t.Fatal("cover not placed for a graphics terminal")
 	}
 }

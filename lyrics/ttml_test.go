@@ -13,9 +13,9 @@ func TestParseTTMLReadsTimedLines(t *testing.T) {
 		// Word timing: spans, with the spaces between them; backing vocals nest.
 		`<div><p begin="1:02:03.25" end="1:02:04"><span begin="1" end="2">word</span> <span begin="2" end="3">by</span> <span ttm:role="x-bg"><span>(word)</span></span></p></div></body></tt>`)
 	want := []Line{
-		{9500 * time.Millisecond, "first & line"},
-		{60549 * time.Millisecond, "second"},
-		{time.Hour + 2*time.Minute + 3250*time.Millisecond, "word by (word)"},
+		{At: 9500 * time.Millisecond, Text: "first & line"},
+		{At: 60549 * time.Millisecond, Text: "second"},
+		{At: time.Hour + 2*time.Minute + 3250*time.Millisecond, Text: "word by (word)"},
 	}
 	if !got.Synced || !slices.Equal(got.Lines, want) {
 		t.Fatalf("got %+v", got)
@@ -24,7 +24,7 @@ func TestParseTTMLReadsTimedLines(t *testing.T) {
 
 func TestParseTTMLKeepsUntimedLyricsPlain(t *testing.T) {
 	got := ParseTTML(ttmlHead + `<div><p>one</p><p>two</p></div></body></tt>`)
-	if got.Synced || !slices.Equal(got.Lines, []Line{{-1, "one"}, {-1, "two"}}) {
+	if got.Synced || !slices.Equal(got.Lines, []Line{{At: -1, Text: "one"}, {At: -1, Text: "two"}}) {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -43,5 +43,13 @@ func TestParseTTMLKeepsEachLineOnOneRow(t *testing.T) {
 	got := ParseTTML(ttmlHead + "<div><p begin=\"1\">\n\t<span>君の</span>\u3000<span>声</span>\r\n</p></div></body></tt>")
 	if len(got.Lines) != 1 || got.Lines[0].Text != "君の\u3000声" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// A backing vocal may be written before the words it is sung over.
+func TestABackingVocalWrittenFirstDoesNotHoldTheHighlight(t *testing.T) {
+	l := Lyrics{Words: [][]Word{{{At: 5 * time.Second, Till: 4}, {At: time.Second, Till: 10}, {At: 2 * time.Second, Till: 16}}}}
+	if got := l.Sung(0, 3*time.Second); got != 16 {
+		t.Errorf("sung %d", got)
 	}
 }

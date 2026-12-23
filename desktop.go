@@ -52,6 +52,7 @@ func mprisState(st engine.State) mpris.State {
 		Volume:   st.Volume,
 		Repeat:   st.Repeat,
 		Shuffle:  st.Shuffle,
+		Live:     st.Live,
 	}
 }
 

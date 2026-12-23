@@ -13,7 +13,6 @@ func TestEachKindOfMistakeIsReported(t *testing.T) {
 	for line, want := range map[string]string{
 		"[theme]\nname = \"drakula\"":            "unknown theme, using apple",
 		"[playback]\nautoplay = ture":            "not true or false, using false",
-		"[artwork]\nmin_lyrics_width = wide":     "not a number, using 30",
 		"[visualizer]\npeak = false":             "unknown setting in [visualizer], ignored",
 		"[visualiser]\npeaks = false":            "unknown setting in [visualiser], ignored",
 		"# no section\npeaks = false":            "unknown setting, ignored",
@@ -106,5 +105,11 @@ func TestTheDialogClosesWithEnterEscOrOK(t *testing.T) {
 	next, _ = m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	if len(next.(model).mistakes) != 0 {
 		t.Errorf("clicking OK at %d,%d did not close it", x, y)
+	}
+}
+
+func TestARetiredSettingIsNotAMistake(t *testing.T) {
+	if got := configMistakes(strings.NewReader("[artwork]\nmin_lyrics_width = 30")); len(got) != 0 {
+		t.Errorf("%+v", got)
 	}
 }

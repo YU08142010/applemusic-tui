@@ -179,6 +179,57 @@ func (a *Analyzer) windowChannel(channel int) {
 	}
 }
 
+// WaveLen is how many samples of the waveform a frame carries.
+const WaveLen = 256
+
+const (
+	waveStride  = 4     // every fourth sample: about 21ms at 48kHz
+	levelFrames = 2_048 // what a channel's level is taken over
+	levelFloor  = -54.0 // dB
+)
+
+// Wave writes the newest stretch of the signal to dst, both channels mixed, and
+// returns the level of the left and the right one, 0 to 1. The stretch starts
+// where the signal last rose through zero, so that a steady tone holds still.
+func (a *Analyzer) Wave(dst *[WaveLen]float32) [2]float64 {
+	channels := a.format.Channels
+	// back is the sample that many before the newest.
+	back := func(channel, n int) float64 {
+		return a.ring[channel][(a.write-1-n+2*windowFrames)%windowFrames]
+	}
+	mixed := func(n int) float64 {
+		if channels == 1 {
+			return back(0, n)
+		}
+		return (back(0, n) + back(1, n)) / 2
+	}
+	const span = WaveLen * waveStride
+	start := span - 1
+	for n := span; n < windowFrames-1; n++ {
+		if mixed(n+1) < 0 && mixed(n) >= 0 {
+			start = n
+			break
+		}
+	}
+	for i := range dst {
+		dst[i] = float32(mixed(start - i*waveStride))
+	}
+
+	var levels [2]float64
+	for channel := range levels {
+		var sum float64
+		for n := range levelFrames {
+			v := back(min(channel, channels-1), n)
+			sum += v * v
+		}
+		if sum > 0 {
+			db := 10 * math.Log10(sum/levelFrames)
+			levels[channel] = max(0, min(1, 1-db/levelFloor))
+		}
+	}
+	return levels
+}
+
 func normalizedDB(power float64) float64 {
 	if power <= 0 {
 		return 0

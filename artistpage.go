@@ -181,12 +181,12 @@ func (a *artistView) coverCmds(albums []engine.Track) tea.Cmd {
 // items are the rows of the page that can be chosen, in the order shown.
 func (a *artistView) items() []engine.Track {
 	p := a.page
-	return slices.Concat(p.TopSongs, p.Albums, p.Singles)
+	return slices.Concat(p.TopSongs, p.Albums, p.Singles, p.Videos)
 }
 
 func (a *artistView) rows() int {
 	p := a.page
-	return len(p.TopSongs) + len(p.Albums) + len(p.Singles)
+	return len(p.TopSongs) + len(p.Albums) + len(p.Singles) + len(p.Videos)
 }
 
 // song is which of the top songs is chosen, -1 for none.
@@ -363,6 +363,12 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 	}
 	releases("Albums", a.page.Albums)
 	releases("Singles", a.page.Singles)
+	if len(a.page.Videos) > 0 {
+		heading("Music Videos")
+		for _, t := range a.page.Videos {
+			row("    ", t.Title, t.Explicit, fmtTime(t.Duration))
+		}
+	}
 	for len(entries) < len(lines) {
 		entries = append(entries, -1)
 	}

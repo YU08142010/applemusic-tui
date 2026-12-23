@@ -4,7 +4,9 @@ package main
 // before songs chosen to play next are dropped.
 
 import (
+	"os"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -19,13 +21,28 @@ var quitButtons = [2]string{"  Quit  ", " Cancel "}
 
 // quit shuts everything down and ends the program.
 func (m model) quit() (model, tea.Cmd) {
+	m.shutdown()
+	return m, tea.Quit
+}
+
+// shutdown saves what is kept and closes what was opened, once.
+func (m *model) shutdown() {
+	if m.closed {
+		return
+	}
+	m.closed = true
+	m.saveStats()
 	m.saveResume()
 	m.closeVisualizerAsync()
 	m.mpris.Close()
 	if m.eng != nil {
 		m.eng.Close()
+	} else if m.closing != nil {
+		select {
+		case <-m.closing:
+		case <-time.After(25 * time.Second):
+		}
 	}
-	return m, tea.Quit
 }
 
 func (m model) updateQuit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -118,3 +135,20 @@ func (m model) clickQuit(x, y int) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// endOnSignal has the first signal end amtui as q does. The signals are then
+// left to their defaults, so that another one ends a quit that hangs.
+func endOnSignal(signals <-chan os.Signal, stop, send func()) {
+	for {
+		s, ok := <-signals
+		// an editor's Ctrl+C is not for amtui
+		if !ok || s != os.Interrupt || !editing.Load() {
+			break
+		}
+	}
+	stop()
+	send()
+}
+
+// signalMsg is that the terminal is gone or amtui is being killed.
+type signalMsg struct{}

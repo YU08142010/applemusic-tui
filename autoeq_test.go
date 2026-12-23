@@ -36,7 +36,7 @@ func TestAutoFollowsTheGenre(t *testing.T) {
 		m = next.(model)
 	}
 	send("1", "Hip-Hop/Rap", "Music")
-	if m.eqGains != gainsOf(t, "Hip-Hop") || !strings.Contains(ansi.Strip(m.View()), "AUTO (HIP-HOP)") {
+	if m.eqGains != gainsOf(t, "Hip-Hop") || !strings.Contains(ansi.Strip(m.View()), "AUTO · HIP-HOP") {
 		t.Errorf("gains %v", m.eqGains)
 	}
 	send("old", "Rock")

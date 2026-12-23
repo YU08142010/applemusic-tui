@@ -67,9 +67,12 @@ func sectionList(value string) []string {
 
 func (m model) applyUI() model {
 	on := func(key string) bool { return configBool(m.cfg, key, true) }
-	m.noQueue, m.noLyrics = !on("ui.show_queue"), !on("ui.show_lyrics")
-	m.noViz, m.noHints = !on("visualizer.enabled"), !on("ui.show_hints")
-	m.noMouse = !on("ui.mouse")
+	m.noHints, m.noMouse = !on("ui.show_hints"), !on("ui.mouse")
+	m.videos = videosWanted(m.cfg)
+	m.keys = newKeymap(m.cfg)
+	m.tile, _, _ = layoutSpec(m.cfg)
+	m = m.applyPanels()
+	m.largeBar = lowerSetting(m.cfg, "ui.player_bar") != "compact"
 	m.queueWidth = rangeSetting(m.cfg, "ui.queue_width", defaultQueueWidth, 25, 60)
 	m.volumeBy = rangeSetting(m.cfg, "ui.volume_step", defaultVolumeStep, 1, 50)
 	m.remaining = lowerSetting(m.cfg, "ui.time") == "remaining"
@@ -86,10 +89,11 @@ func (m model) applyUI() model {
 
 	m.lib.order = nil
 	for _, name := range sectionList(configString(m.cfg, "ui.library")) {
-		if sec, ok := sectionNamed(name); ok && !slices.Contains(m.lib.order, sec) {
+		if sec, ok := sectionNamed(name); ok && (sec != secVideos || m.videos) && !slices.Contains(m.lib.order, sec) {
 			m.lib.order = append(m.lib.order, sec)
 		}
 	}
+	m.lib.videos = m.videos
 	shown := m.lib.sections()
 	start := shown[0]
 	if sec, ok := sectionNamed(configString(m.cfg, "ui.start_section")); ok && slices.Contains(shown, sec) {
@@ -99,14 +103,34 @@ func (m model) applyUI() model {
 	return m
 }
 
+// applyPanels sets which of the three main panels there are.
+func (m model) applyPanels() model {
+	on := func(key string) bool { return configBool(m.cfg, key, true) }
+	m.noQueue, m.noLyrics = !on("ui.show_queue"), !on("ui.show_lyrics")
+	m.noViz = !on("visualizer.enabled")
+	// A layout says which panels there are, also where the terminal is too
+	// small for it and the standard one stands.
+	if m.tile != nil {
+		m.noQueue, m.noLyrics = !m.tile.has(panelQueue), !m.tile.has(panelLyrics)
+		m.noViz = !m.tile.has(panelVisualizer)
+	}
+	return m
+}
+
 // sections is what the library's menu lists, in its order.
 func (l libraryView) sections() []int {
 	if len(l.order) > 0 {
 		return l.order
 	}
-	all := make([]int, secCount)
-	for i := range all {
-		all[i] = i
+	var all []int
+	for i := range secCount {
+		if i == secVideos {
+			continue
+		}
+		all = append(all, i)
+		if i == secSongs && l.videos {
+			all = append(all, secVideos)
+		}
 	}
 	return all
 }
@@ -118,17 +142,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return next, cmd
 	}
-	if n.focus == focusQueue && !n.lib.open && !n.rightOpen() && n.w > 0 && n.layout().leftW == 0 {
+	// the panel with the keys can go from the screen
+	if n.focus == focusPanel && !slices.Contains(n.focusPanels(), n.panelAt) {
+		n.focus = focusQueue
+	}
+	if n.focus == focusQueue && !n.lib.open && !n.rightOpen() && n.w > 0 && !n.layout().hasQueue() {
 		n.focus = focusPlayer
 	}
 	if n.focus == focusLyrics && n.w > 0 && !n.lyricsShown() {
 		n.focus = focusQueue
-		if !n.lib.open && !n.rightOpen() && n.layout().leftW == 0 {
+		if !n.lib.open && !n.rightOpen() && !n.layout().hasQueue() {
 			n.focus = focusPlayer
 		}
 	}
 	if covers := n.chartCovers(); covers != nil { // and reads what came into sight
 		cmd = tea.Batch(cmd, covers)
+	}
+	if panels := n.panelFetch(); panels != nil {
+		cmd = tea.Batch(cmd, panels)
 	}
 	return n, cmd
 }

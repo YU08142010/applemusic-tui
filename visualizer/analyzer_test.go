@@ -293,3 +293,37 @@ func expectedBand(frequency float64) int {
 	}
 	return -1
 }
+
+func TestAnalyzerKeepsTheWaveAndEachChannelsLevel(t *testing.T) {
+	analyzer, err := NewAnalyzer(Format{SampleRate: 48_000, Channels: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wave [WaveLen]float32
+	if levels := analyzer.Wave(&wave); levels != [2]float64{} {
+		t.Fatalf("levels of nothing = %v", levels)
+	}
+	samples := make([]float32, 2*8192)
+	for i := range 8192 {
+		samples[2*i] = float32(0.5 * math.Sin(2*math.Pi*440*float64(i)/48_000))
+	}
+	if _, err := analyzer.Process(samples); err != nil {
+		t.Fatal(err)
+	}
+	levels := analyzer.Wave(&wave)
+	if levels[0] < 0.7 || levels[0] > 1 || levels[1] != 0 {
+		t.Errorf("levels = %v, want a loud left and a silent right", levels)
+	}
+	peak := float32(0)
+	for _, v := range wave {
+		peak = max(peak, v, -v)
+	}
+	// the two channels are averaged
+	if peak < 0.2 || peak > 0.26 {
+		t.Errorf("wave peak = %v", peak)
+	}
+	// it starts at a rising crossing, so that it holds still on the screen
+	if wave[0] < -0.02 || wave[0] > 0.02 || wave[4] <= wave[0] {
+		t.Errorf("wave starts %v", wave[:5])
+	}
+}

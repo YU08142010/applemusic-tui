@@ -30,12 +30,13 @@ const (
 	secRecent
 	secRadio
 	secCharts
+	secVideos // shown after Songs, when videos are on
 	secCount
 )
 
 var (
-	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts"}
-	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts"}
+	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts", "Music Videos"}
+	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts", "videos"}
 )
 
 // How deep into the library the cursor is.
@@ -60,10 +61,12 @@ type libraryView struct {
 	sel   int // cursor in the section's list
 	inSel int // cursor in the opened songs
 
+	videos bool // [ui] video
 	lists  [secCount][]libEntry
 	loaded [secCount]bool
 	errs   [secCount]string
 	asked  [secCount]bool // a load is on its way
+	turn   int            // goes up when what is being read has become out of date
 
 	opened libEntry   // the playlist, artist or album
 	tracks []libEntry // of an opened playlist or album
@@ -85,6 +88,7 @@ type (
 		sec   int
 		items []engine.LibraryItem
 		err   error
+		turn  int // the reading it answers
 	}
 	libraryTracksMsg struct {
 		id    string
@@ -112,18 +116,36 @@ func sectionOf(name string) string {
 	return headOther
 }
 
-// sortKey compares names without case or accents apart from their letters, and
-// katakana together with hiragana.
+// sortKey compares names without case, without the marks that leave a letter
+// the same one, and katakana together with hiragana.
 func sortKey(name string) string {
+	var base rune
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.Is(unicode.Mn, r) && r != 0x3099 && r != 0x309a: // accents
-			return -1
+		case unicode.Is(unicode.Mn, r):
+			if optionalMark(base, r) {
+				return -1
+			}
+			return r
 		case r >= 'ァ' && r <= 'ヶ':
-			return r - ('ァ' - 'ぁ')
+			r -= 'ァ' - 'ぁ'
 		}
-		return unicode.ToLower(r)
+		base = unicode.ToLower(r)
+		return base
 	}, norm.NFKD.String(name))
+}
+
+// optionalMark is whether a mark is left out when names are typed: the accents
+// of Latin and Greek, the two dots of ё, and the vowel points and hamza of
+// Arabic and Hebrew. In other writing the marks are part of the spelling.
+func optionalMark(base, mark rune) bool {
+	switch {
+	case unicode.In(base, unicode.Latin, unicode.Greek):
+		return true
+	case unicode.Is(unicode.Cyrillic, base):
+		return base == 'е' && mark == 0x0308
+	}
+	return unicode.In(base, unicode.Arabic, unicode.Hebrew)
 }
 
 // sortEntries orders items the way section shows them: playlists as the library
@@ -247,14 +269,15 @@ func (m model) showLibrary() (model, tea.Cmd) {
 func (m *model) loadLibrary() tea.Cmd {
 	eng := m.eng
 	var cmds []tea.Cmd
+	turn := m.lib.turn
 	for sec := range secCount {
-		if m.lib.asked[sec] {
+		if m.lib.asked[sec] || (sec == secVideos && !m.videos) {
 			continue
 		}
 		m.lib.asked[sec] = true
 		cmds = append(cmds, func() tea.Msg {
 			items, err := eng.LibrarySection(sectionSource[sec])
-			return libraryListMsg{sec, items, err}
+			return libraryListMsg{sec, items, err, turn}
 		})
 	}
 	return tea.Batch(cmds...)
@@ -262,6 +285,9 @@ func (m *model) loadLibrary() tea.Cmd {
 
 func (m *model) libraryList(msg libraryListMsg) {
 	l := &m.lib
+	if msg.turn != l.turn {
+		return // asked before something was removed
+	}
 	l.asked[msg.sec] = false
 	if msg.err != nil {
 		l.errs[msg.sec] = msg.err.Error()
@@ -335,6 +361,8 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 		return m.openEntry(e)
 	case "station":
 		return m.playStation(e.Track)
+	case videoKind:
+		return m.playVideo(e.Track)
 	case "song":
 		all, at := l.playList()
 		if songs := songsOnly(all, at); len(songs) < len(all) { // a chart lists albums too
@@ -378,7 +406,7 @@ func (m model) playsOnEnter() bool {
 		return false
 	}
 	i := m.lib.cursorAt()
-	return i < 0 || list[i].Kind == "song" || list[i].Kind == "station"
+	return i < 0 || list[i].Kind == "song" || list[i].Kind == "station" || list[i].Kind == videoKind
 }
 
 // songsOnly is the songs of a list; at is the one that has to be among them.
@@ -393,9 +421,11 @@ func songsOnly(list []libEntry, at int) []libEntry {
 }
 
 func songIDs(list []libEntry) []string {
-	ids := make([]string, len(list))
-	for i, e := range list {
-		ids[i] = e.ID
+	ids := make([]string, 0, len(list))
+	for _, e := range list {
+		if e.Kind != videoKind {
+			ids = append(ids, e.ID)
+		}
 	}
 	return ids
 }
@@ -411,6 +441,16 @@ func (m model) playLibrary(list []libEntry, i int, source string) (tea.Model, te
 func (m model) playSongs(list []libEntry, i int, loading, source string, shuffle *bool) (tea.Model, tea.Cmd) {
 	if m.audioInitializing() {
 		m.note, m.noteAt = audioInitializingText, m.t
+		return m, nil
+	}
+	if i >= 0 && i < len(list) && list[i].Kind == videoKind {
+		if shuffle == nil {
+			return m.playVideo(list[i].Track)
+		}
+	}
+	list, i = withoutVideos(list, i)
+	if len(list) == 0 {
+		m.note, m.noteAt = "only videos here: choose one to play it", m.t
 		return m, nil
 	}
 	ids := songIDs(list)
@@ -475,7 +515,7 @@ func (m model) listTitle(l libraryView) string {
 	}
 	// A long name gives way so the count stays.
 	mark := explicit(l.opened.Explicit)
-	room := max(1, m.layout().vw-lipgloss.Width(" ‹ "+mark+count))
+	room := max(1, m.layout().forPage().vw-lipgloss.Width(" ‹ "+mark+count))
 	return "‹ " + lipgloss.NewStyle().MaxWidth(room).Render(l.opened.Title) + mark + count
 }
 

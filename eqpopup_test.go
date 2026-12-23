@@ -34,7 +34,7 @@ func TestTheEqualizerTakesTheKeysButNotPlayback(t *testing.T) {
 	m := libModel(t, 160, 48)
 	m.eng = &engine.Engine{}
 	m, _ = typeKeys(t, m, "Q")
-	got, cmd := typeKeys(t, m, "j", "l", "tab", "/", "g", "A")
+	got, cmd := typeKeys(t, m, "j", "right", "tab", "/", "g", "A")
 	if !got.eqOpen || !got.lib.open || got.searchOpen || got.lib.sec != m.lib.sec || got.focus != m.focus || got.eqSel != 1 || cmd != nil {
 		t.Errorf("eq=%v lib=%v search=%v sec=%d focus=%d band=%d", got.eqOpen, got.lib.open, got.searchOpen, got.lib.sec, got.focus, got.eqSel)
 	}

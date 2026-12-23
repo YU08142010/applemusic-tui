@@ -60,9 +60,9 @@ func feed(m model, msg tea.Msg) model {
 func libModel(t *testing.T, w, h int) model {
 	m := mouseModel(w, h, 5)
 	m.eng = &engine.Engine{}
-	m, cmd := typeKeys(t, m, "2")
+	m, cmd := typeKeys(t, m, "g")
 	if !m.lib.open || cmd == nil {
-		t.Fatal("2 should open the Library tab and load it")
+		t.Fatal("g should open the Library tab and load it")
 	}
 	songs := libItems("song", "Zebra", "apple", "The Ringer", "1979", "りんご", "Bad Guy", "Éclair")
 	songs[5].Artists = []string{"artist-Billie Eilish"}
@@ -146,9 +146,9 @@ func TestLibraryMenuAndListNavigation(t *testing.T) {
 	if m.lib.level != levelMenu {
 		t.Fatalf("second esc: level %d", m.lib.level)
 	}
-	m, _ = typeKeys(t, m, "1")
+	m, _ = typeKeys(t, m, "g")
 	if m.lib.open || !strings.Contains(m.View(), "QUEUE") {
-		t.Fatal("1 should return to the Player tab")
+		t.Fatal("g should return to the Player tab")
 	}
 }
 

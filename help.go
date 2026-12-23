@@ -27,12 +27,30 @@ func transportHints(focus int) string {
 		return "←→ seek · ↑↓ volume · n/p track · v viz · ? keys "
 	case focusLyrics:
 		return "↑↓ line · ↵ seek · tab next · ? keys "
+	case focusPanel:
+		return "↑↓ select · ↵ play · m menu · tab next · ? keys "
 	}
 	return "↑↓ select · ↵ play · m menu · / search · space pause · ? keys "
 }
 
+// panelHints are the panels whose keys are not those of a list.
+var panelHints = map[string]string{
+	"equalizer":    "←→ band · ↑↓ level · P presets · tab next · ? keys ",
+	"credits":      "↑↓ scroll · tab next · ? keys ",
+	"editorial":    "↑↓ scroll · tab next · ? keys ",
+	"shuffle_pick": "↑↓ another · ↵ play · m menu · tab next · ? keys ",
+}
+
+// hints is the reminder for where the keys are.
+func (m model) hints() string {
+	if h, ok := panelHints[m.panelAt]; ok && m.focus == focusPanel {
+		return h
+	}
+	return transportHints(m.focus)
+}
+
 // libraryHints are for the panels of the Library tab.
-const libraryHints = "↑↓ select · ↵ open · m menu · f filter · A next · esc back · 1 player · ? keys "
+const libraryHints = "↑↓ select · ↵ open · m menu · f filter · A next · esc back · g player · ? keys "
 
 // fitHints picks the longest form that fits whole in the space left beside the
 // track title. Truncating instead would cut mid-word and, worse, silently.
@@ -70,8 +88,8 @@ var helpSections = []helpSection{
 		{"j k", "move"},
 		{"Enter", "play / open"},
 		{"Esc", "back / close"},
-		{"←→ h l", "menu / list"},
-		{"1 2", "tabs"},
+		{"←→", "menu / list"},
+		{"g", "player / library"},
 		{"f", "filter"},
 	}},
 	{"SONG", []helpEntry{
@@ -83,9 +101,13 @@ var helpSections = []helpSection{
 	}},
 	{"LOOK", []helpEntry{
 		{"v", "visualizer"},
+		{"L", "layouts"},
 		{"Q", "equalizer"},
+		{"[ ]", "timing"},
 	}},
 	{"APP", []helpEntry{
+		{":", "commands"},
+		{"O", "output"},
 		{"u", "account"},
 		{"R", "reload"},
 		{"?", "this help"},
@@ -94,7 +116,7 @@ var helpSections = []helpSection{
 }
 
 // helpColumns is which sections stand in which column.
-var helpColumns = [3][]int{{0}, {1}, {2, 3, 4}}
+var helpColumns = [3][]int{{0, 3}, {1}, {2, 4}}
 
 // helpFor is helpSections with what the config changes.
 func (m model) helpFor() []helpSection {
@@ -110,6 +132,19 @@ func (m model) helpFor() []helpSection {
 				out[i].entries[j].action = "quit"
 			}
 		}
+		if s.title == "LOOK" && configString(m.cfg, "ui.lyrics_translation") != "" {
+			out[i].entries = append(out[i].entries, helpEntry{"T", "translation"})
+		}
+		if s.title == "LOOK" && m.videos {
+			out[i].entries = append(out[i].entries, helpEntry{"V", "video size"})
+		}
+	}
+	// what has no key is not listed: ":" has it by name
+	for i := range out {
+		for j := range out[i].entries {
+			out[i].entries[j].keys = m.keys.helpKeys(out[i].entries[j].keys)
+		}
+		out[i].entries = slices.DeleteFunc(out[i].entries, func(e helpEntry) bool { return e.keys == "" })
 	}
 	return out
 }

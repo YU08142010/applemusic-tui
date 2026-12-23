@@ -5,6 +5,8 @@ package main
 import (
 	"math"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -30,8 +32,23 @@ func (m model) eqApplied() [10]int {
 // commitEQ saves the equalizer and gives it to the player.
 func (m model) commitEQ() (model, tea.Cmd) {
 	saveEQ(eqSaved{gains: m.eqGains, custom: m.eqCustom, off: m.eqOff, auto: m.eqAuto})
-	eng, gains := m.eng, m.eqApplied()
-	return m, doCmd(func() error { return eng.SetEQ(gains) })
+	return m, sendEQ(m.eng.SetEQ, m.eqApplied())
+}
+
+// eqLatest keeps changes made faster than the player takes them in order.
+var eqLatest struct {
+	sync.Mutex
+	want atomic.Pointer[[10]int]
+}
+
+// sendEQ is the command that gives the player these gains, or any chosen since.
+func sendEQ(set func([10]int) error, gains [10]int) tea.Cmd {
+	eqLatest.want.Store(&gains)
+	return doCmd(func() error {
+		eqLatest.Lock()
+		defer eqLatest.Unlock()
+		return set(*eqLatest.want.Load())
+	})
 }
 
 // useEQ switches to these gains, turning the equalizer on.
@@ -69,7 +86,7 @@ func (m model) openEQList() model {
 
 func (m model) updateEQList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	sel, n := *m.eqPick, len(m.eqChoices())
-	switch msg.String() {
+	switch m.keys.inEQ(msg.String()) {
 	case "ctrl+c":
 		return m.quit()
 	case "esc", "P", "q":

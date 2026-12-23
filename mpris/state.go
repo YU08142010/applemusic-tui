@@ -34,6 +34,7 @@ type State struct {
 	Volume   int // 0..100
 	Repeat   int // 0 off, 1 one, 2 all
 	Shuffle  bool
+	Live     bool // a station, which cannot be seeked
 }
 
 // jumped tells a seek from ordinary playback. Between two polls the position
@@ -43,11 +44,36 @@ func jumped(before, now time.Duration) bool {
 	return delta < 0 || delta > 2*time.Second
 }
 
+// changes is what of a state has to be written again.
+type changes struct{ status, volume, loop, shuffle, metadata, seekable bool }
+
+// changed compares with what was published last; the first time, all is new.
+func changed(last, now State, published bool) changes {
+	all := !published
+	return changes{
+		status:  all || now.Playing != last.Playing || (now.TrackID == "") != (last.TrackID == ""),
+		volume:  all || now.Volume != last.Volume,
+		loop:    all || now.Repeat != last.Repeat,
+		shuffle: all || now.Shuffle != last.Shuffle,
+		metadata: all || now.TrackID != last.TrackID || now.Title != last.Title ||
+			now.Duration != last.Duration,
+		seekable: all || now.Live != last.Live,
+	}
+}
+
 func playbackStatus(playing bool) string {
 	if playing {
 		return "Playing"
 	}
 	return "Paused"
+}
+
+// statusOf is Stopped with nothing loaded.
+func statusOf(st State) string {
+	if st.TrackID == "" {
+		return "Stopped"
+	}
+	return playbackStatus(st.Playing)
 }
 
 func loopStatus(repeat int) string {

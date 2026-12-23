@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/YU08142010/applemusic-tui/engine"
+	"github.com/YU08142010/applemusic-tui/lyrics"
 )
 
 const (
@@ -21,6 +22,8 @@ var clearButtons = [2]string{"  Clear  ", " Cancel "}
 
 // clearQuestion holds what was asked for while the question is on screen.
 type clearQuestion struct {
+	ask string // "" for dropping what was added to play next
+	yes string // the button that does it, "" for Clear
 	do  func(model) (tea.Model, tea.Cmd)
 	sel int
 }
@@ -45,8 +48,20 @@ func (m model) replaceQueue(do func(model) (tea.Model, tea.Cmd)) (tea.Model, tea
 	return do(m)
 }
 
+func (m model) confirmButtons() [2]string {
+	b := clearButtons
+	if m.confirm.yes != "" {
+		b[clearYes] = m.confirm.yes
+	}
+	return b
+}
+
 func (m model) confirmDialog() string {
-	return dialog("Clear Playing Next?", clearButtons, m.confirm.sel)
+	ask := m.confirm.ask
+	if ask == "" {
+		ask = "Clear Playing Next?"
+	}
+	return dialog(ask, m.confirmButtons(), m.confirm.sel)
 }
 
 func (m model) answer(button int) (tea.Model, tea.Cmd) {
@@ -88,6 +103,14 @@ func (m model) addToQueue(last bool, t engine.Track, songs []string, fetch func(
 	if last {
 		m.note = "added to queue: " + t.Title
 	}
+	if t.Kind == videoKind {
+		return m, doCmd(func() error {
+			if empty {
+				return eng.Play(videoKind, t.ID)
+			}
+			return eng.QueueVideo(t.ID, last)
+		})
+	}
 	return m, doCmd(func() error {
 		ids := songs
 		if ids == nil {
@@ -96,6 +119,9 @@ func (m model) addToQueue(last bool, t engine.Track, songs []string, fetch func(
 				return err
 			}
 			for _, it := range items {
+				if it.Kind == videoKind {
+					continue
+				}
 				ids = append(ids, it.ID)
 			}
 		}
@@ -157,4 +183,64 @@ func (m model) removeChosen() (model, tea.Cmd) {
 	m.st.Queue = slices.Delete(slices.Clone(q), i, i+1)
 	m.selIdx = min(i, len(m.st.Queue)-1)
 	return m, doCmd(func() error { return eng.RemoveFromQueue(i, id) })
+}
+
+// toCome is whether songs follow the one being listened to.
+func (m model) toCome() bool { return m.st.QueuePos >= 0 && m.st.QueuePos+1 < len(m.st.Queue) }
+
+// askToClear asks before the queue is emptied; Cancel is the one chosen.
+func (m model) askToClear(question string, do func(model) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
+	m.confirm = &clearQuestion{ask: question, do: do, sel: clearNo}
+	return m, nil
+}
+
+func (m model) clearUpNext() (tea.Model, tea.Cmd) {
+	if !m.toCome() {
+		return m, nil
+	}
+	m.st.Queue = slices.Clone(m.st.Queue[:m.st.QueuePos+1])
+	m.selIdx = max(0, m.st.QueuePos)
+	m.note, m.noteAt = "up next cleared", m.t
+	eng := m.eng
+	return m, doCmd(func() error { return eng.ClearUpNext() })
+}
+
+// emptiedFor is how long an answer still naming the cleared queue is one asked
+// for before it was cleared.
+const emptiedFor = 5 // seconds
+
+func queueIDs(q []engine.Track) []string {
+	ids := make([]string, len(q))
+	for i, t := range q {
+		ids[i] = t.ID
+	}
+	return ids
+}
+
+// forgetSong takes down what was fetched for a song that is no longer loaded.
+func (m *model) forgetSong() {
+	m.ly, m.lyFor, m.lyBusy, m.lyBrowse = lyrics.Lyrics{}, "", false, false
+	m.art, m.artFor = nil, ""
+}
+
+// nothingLoaded is a state with its queue gone.
+func nothingLoaded(st engine.State) engine.State {
+	st.Queue, st.Now, st.QueuePos = nil, engine.Track{}, -1
+	st.Playing, st.Live, st.Station, st.Pos, st.Dur = false, false, false, 0, 0
+	return st
+}
+
+func (m model) clearQueue() (tea.Model, tea.Cmd) {
+	m.emptied, m.emptiedAt = queueIDs(m.st.Queue), m.t
+	m.st = nothingLoaded(m.st)
+	m.forgetSong()
+	m.selIdx, m.source, m.loading, m.sleepSong = 0, "", "", ""
+	m.skipping, m.seeking = false, false
+	m.resetAudioInitialization()
+	m.dropResume()
+	m.mpris.Update(mprisState(m.st))
+	m.note, m.noteAt = "queue cleared", m.t
+	eng := m.eng
+	// method values of a nil engine are only taken when there is one
+	return m, doCmd(func() error { return eng.ClearQueue() })
 }

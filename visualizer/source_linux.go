@@ -29,10 +29,10 @@ const (
 	pulseSilenceInterval = 50 * time.Millisecond
 )
 
-func openSystemSource() (Source, error) {
-	self := os.Getpid()
-	return openStreamSource(func(pid int) bool { return descendsFrom(pid, self, parentPID) })
-}
+// Own is whether a process is this one or was started by it.
+func Own(pid int) bool { return descendsFrom(pid, os.Getpid(), parentPID) }
+
+func openSystemSource() (Source, error) { return openStreamSource(Own) }
 
 // openStreamSource captures the playback stream of a process that mine accepts.
 func openStreamSource(mine func(pid int) bool) (Source, error) {

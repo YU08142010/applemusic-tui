@@ -155,18 +155,24 @@ func eqGainLabel(g int) string {
 	}
 }
 
+// eqMode names what sets the gains: a preset, Auto and the preset it chose, or
+// the mix made by hand.
+func eqMode(gains [10]int, auto bool) string {
+	name := eqPresetName(gains)
+	if auto {
+		name = autoName + " · " + name
+	}
+	return strings.ToUpper(name)
+}
+
 // eqTitle matches the visualizer's "VISUALIZER · LIVE · PIPEWIRE" style.
 func eqTitle(gains [10]int, sel int, off, auto bool) string {
 	state := "ON"
 	if off {
 		state = "OFF"
 	}
-	name := eqPresetName(gains)
-	if auto {
-		name = autoName + " (" + name + ")"
-	}
 	return fmt.Sprintf("EQUALIZER · %s · %s · %s %s",
-		strings.ToUpper(name), state, eqBandFreqLabel(sel), eqGainLabel(gains[sel]))
+		eqMode(gains, auto), state, eqBandFreqLabel(sel), eqGainLabel(gains[sel]))
 }
 
 // eqHints replaces the transport bar's hint line while the EQ panel is shown.

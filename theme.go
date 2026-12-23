@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,6 +75,8 @@ func configDir() string {
 
 // stripComment removes a trailing `#` comment, ignoring `#` inside double
 // quotes so hex colors like accent = "#FA233B" survive.
+var bareColor = regexp.MustCompile(`^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(\s|$)`)
+
 func stripComment(line string) string {
 	inQuotes := false
 	for i := 0; i < len(line); i++ {
@@ -80,7 +84,8 @@ func stripComment(line string) string {
 		case '"':
 			inQuotes = !inQuotes
 		case '#':
-			if !inQuotes {
+			// a color written without quotes is a value, not a comment
+			if !inQuotes && !(strings.HasSuffix(strings.TrimSpace(line[:i]), "=") && bareColor.MatchString(line[i:])) {
 				return strings.TrimSpace(line[:i])
 			}
 		}
@@ -90,15 +95,21 @@ func stripComment(line string) string {
 
 // parseConfig reads a deliberately small TOML subset: `[section]` headers and
 // `key = value` lines, `#` comments, optional quotes around values. Keys come
-// back as "section.key".
-// ponytail: no arrays, no nesting, no types — add a real TOML library only if
-// the config actually grows to need them.
+// back as "section.key". An array, on one line or several, comes back as it is
+// written for whoever reads it.
+// ponytail: no types, no inline tables — add a real TOML library only if the
+// config actually grows to need them.
 func parseConfig(r io.Reader) map[string]string {
 	out := map[string]string{}
 	scanConfig(r, func(key, value string, _ int, _ string) {
-		if key != "" {
-			out[key] = value
+		if key == "" {
+			return
 		}
+		// the named layouts are gone through in the file's order
+		if name, _, ok := layoutNameOf(key); ok && !slices.Contains(sectionList(out[keyLayoutNames]), name) {
+			out[keyLayoutNames] = strings.TrimPrefix(out[keyLayoutNames]+","+name, ",")
+		}
+		out[key] = value
 	})
 	return out
 }
@@ -108,13 +119,19 @@ func parseConfig(r io.Reader) map[string]string {
 // goes to set with no key.
 func scanConfig(r io.Reader, set func(key, value string, line int, text string)) {
 	section := ""
-	sc := bufio.NewScanner(r)
-	for n := 1; sc.Scan(); n++ {
-		line := stripComment(sc.Text())
+	var lines []string
+	for sc := bufio.NewScanner(r); sc.Scan(); {
+		lines = append(lines, stripComment(sc.Text()))
+	}
+	for i := 0; i < len(lines); i++ {
+		line, n := lines[i], i+1
 		switch {
 		case line == "":
 		case strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]"):
 			section = strings.TrimSpace(line[1 : len(line)-1])
+			if name, ok := strings.CutPrefix(section, layoutPrefix); ok {
+				section = layoutPrefix + strings.Trim(name, `"' `)
+			}
 		default:
 			k, v, ok := strings.Cut(line, "=")
 			k = strings.Trim(strings.TrimSpace(k), `"`)
@@ -122,12 +139,67 @@ func scanConfig(r io.Reader, set func(key, value string, line int, text string))
 				set("", "", n, line)
 				continue
 			}
-			v = strings.Trim(strings.TrimSpace(v), `"`)
+			v = strings.TrimSpace(v)
+			if strings.HasPrefix(v, "[") {
+				if whole, last, ok := wholeArray(v, lines, i); ok {
+					v, i = whole, last
+				}
+			}
+			v = strings.Trim(v, `"`)
 			if section != "" {
 				k = section + "." + k
 			}
 			set(k, v, n, line)
 		}
+	}
+}
+
+// openBrackets is how many of a line's [ are still to be closed, not counting
+// those in quotes.
+func openBrackets(s string) int {
+	n, quoted := 0, false
+	for _, r := range s {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '[':
+			n++
+		case r == ']':
+			n--
+		}
+	}
+	return n
+}
+
+// hasSetting is whether a line has a "=" outside quotes.
+func hasSetting(line string) bool {
+	quoted := false
+	for _, r := range line {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case r == '=' && !quoted:
+			return true
+		}
+	}
+	return false
+}
+
+// wholeArray joins an array written over several lines, from the value on line
+// at, and says which line closes it. One never closed takes nothing with it: a
+// setting or a section ends the search.
+func wholeArray(v string, lines []string, at int) (string, int, bool) {
+	for i := at; ; {
+		if openBrackets(v) <= 0 {
+			return v, i, true
+		}
+		i++
+		if i >= len(lines) || hasSetting(lines[i]) ||
+			(strings.HasPrefix(lines[i], "[") && strings.HasSuffix(lines[i], "]") && !strings.Contains(lines[i], `"`)) {
+			return "", at, false
+		}
+		v += " " + lines[i]
 	}
 }
 

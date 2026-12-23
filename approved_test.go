@@ -131,28 +131,25 @@ func TestPlaybackKeysWorkOverPopups(t *testing.T) {
 	}
 }
 
-func TestNumbersSwitchTabsAndHLMovePanes(t *testing.T) {
+func TestGSwitchesTabsAndArrowsMovePanes(t *testing.T) {
 	m := libModel(t, 100, 34)
-	at := func(keys string, level int) {
+	at := func(key string, level int) {
 		t.Helper()
-		if m, _ = typeKeys(t, m, keys); !m.lib.open || m.lib.level != level {
-			t.Fatalf("%s: open %v level %d, want %d", keys, m.lib.open, m.lib.level, level)
+		if m = hit(t, m, key); !m.lib.open || m.lib.level != level {
+			t.Fatalf("%s: open %v level %d, want %d", key, m.lib.open, m.lib.level, level)
 		}
 	}
-	at("h", levelMenu)
-	at("l", levelList)
-	at("l", levelList)
-	at("h", levelMenu)
-	if m, _ = typeKeys(t, m, "1"); m.lib.open {
-		t.Fatal("1 is the Player tab")
+	at("left", levelMenu)
+	at("right", levelList)
+	at("right", levelList)
+	at("left", levelMenu)
+	if m, _ = typeKeys(t, m, "g"); m.lib.open {
+		t.Fatal("g goes to the Player tab")
 	}
-	if m, _ = typeKeys(t, m, "l"); m.lib.open {
-		t.Fatal("l no longer switches tabs")
+	if m, _ = typeKeys(t, m, "g"); !m.lib.open {
+		t.Fatal("and back")
 	}
-	if m, _ = typeKeys(t, m, "2"); !m.lib.open {
-		t.Fatal("2 is the Library tab")
-	}
-	has(t, m, "1 Player", "2 Library")
+	has(t, m, "Player", "Library")
 }
 
 func TestStartSectionOutsideTheLibraryIsSaid(t *testing.T) {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,7 +19,6 @@ const (
 	kindTheme
 	kindColor
 	kindBool
-	kindInt
 	kindLanguage
 	kindCountry
 	kindTab
@@ -26,6 +26,8 @@ const (
 	kindChoice
 	kindRange
 	kindSections
+	kindStyles
+	kindClock
 )
 
 // choices are the words a kindChoice setting can be, and ranges the lowest and
@@ -34,9 +36,12 @@ var (
 	choices = map[string][]string{
 		"ui.border":       {"rounded", "square", "double", "none"},
 		"ui.time":         {"total", "remaining"},
+		"ui.player_bar":   {"large", "compact"},
 		"ui.scroll_speed": {"slow", "normal", "fast"},
+		keyClockStyle:     {clockDots, clockASCII, clockText},
+		keyVizStyle:       vizNames(),
 	}
-	ranges = map[string][2]int{"ui.queue_width": {25, 60}, "ui.volume_step": {1, 50}}
+	ranges = map[string][2]int{"ui.queue_width": {25, 60}, "ui.volume_step": {1, 50}, "ui.screensaver_after": {1, 240}}
 )
 
 // configSetting is one setting amtui reads. def is what a wrong value of a
@@ -57,6 +62,7 @@ var configKeys = map[string]configSetting{
 	"apple.country":            {kindCountry, "auto"},
 	"apple.language":           {kindLanguage, defaultLanguage},
 	"browser.headless":         {kindBool, "true"},
+	"ui.video":                 {kindBool, "false"},
 	"browser.require_chrome":   {kindBool, "true"},
 	"browser.terminal_sign_in": {kindBool, "true"},
 	"playback.autoplay":        {kindBool, "false"},
@@ -68,12 +74,27 @@ var configKeys = map[string]configSetting{
 	"ui.show_queue": {kindBool, "true"}, "ui.show_lyrics": {kindBool, "true"},
 	"ui.show_hints": {kindBool, "true"}, "ui.nerd_icons": {kindBool, "true"}, "ui.mouse": {kindBool, "true"},
 	"ui.queue_width": {kindRange, "42"}, "ui.volume_step": {kindRange, "5"},
-	"ui.border": {kindChoice, "rounded"}, "ui.time": {kindChoice, "total"}, "ui.scroll_speed": {kindChoice, "normal"},
+	"ui.player_bar": {kindChoice, "large"},
+	"ui.border":     {kindChoice, "rounded"}, "ui.time": {kindChoice, "total"}, "ui.scroll_speed": {kindChoice, "normal"},
 	"ui.library": {kind: kindSections}, "ui.start_section": {kind: kindSections},
-	"visualizer.enabled": {kindBool, "true"},
-	"artwork.enabled":    {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
-	"artwork.min_lyrics_width": {kindInt, "30"},
-	"lastfm.api_key":           {kind: kindString}, "lastfm.api_secret": {kind: kindString},
+	"visualizer.enabled":    {kindBool, "true"},
+	keyVizStyles:            {kind: kindStyles},
+	"ui.screensaver":        {kindBool, "false"},
+	keyClockStyle:           {kindChoice, clockDots},
+	"ui.lyrics_translation": {kindLanguage, "no translation"},
+	"ui.screensaver_after":  {kindRange, "5"},
+	"theme.day":             {kindTheme, ""},
+	"theme.night":           {kindTheme, ""},
+	"theme.day_starts":      {kindClock, defaultDayStarts},
+	"theme.night_starts":    {kindClock, defaultNightStarts},
+	"artwork.enabled":       {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
+	// no longer used, and no mistake in a config that still has it
+	"artwork.min_lyrics_width": {kind: kindString},
+	// checked together, by layoutSpec
+	keyColumns: {kind: kindString}, keyRows: {kind: kindString},
+	keyWidths: {kind: kindString}, keyHeights: {kind: kindString},
+	keyVizStyle:      {kindChoice, "the last one chosen"},
+	"lastfm.api_key": {kind: kindString}, "lastfm.api_secret": {kind: kindString},
 }
 
 const defaultLanguage = "en-US"
@@ -119,6 +140,7 @@ func configMistakes(r io.Reader) []configMistake {
 		text  string
 	}
 	sections := map[string]setting{}
+	all, values := map[string]setting{}, map[string]string{}
 	scanConfig(r, func(key, value string, line int, text string) {
 		if key == "" {
 			problem := "not key = value, ignored"
@@ -129,13 +151,24 @@ func configMistakes(r io.Reader) []configMistake {
 			return
 		}
 		delete(found, key)
+		all[key], values[key] = setting{value, line, text}, value
 		if key == "ui.library" || key == "ui.start_section" {
 			sections[key] = setting{value, line, text}
+		}
+		if _, setting, ok := layoutNameOf(key); ok && slices.Contains(layoutKeys, setting) {
+			return // checked together, below
 		}
 		if problem := configProblem(key, value); problem != "" {
 			found[key] = configMistake{line, text, problem}
 		}
 	})
+	_, keyProblems := resolveKeys(values)
+	_, aliasProblems := resolveCommands(values)
+	maps.Copy(keyProblems, aliasProblems)
+	for key, problem := range keyProblems {
+		at := all[key]
+		found[key] = configMistake{at.line, at.text, problem}
+	}
 	// the two section settings have to agree
 	if at, ok := sections["ui.start_section"]; ok && found["ui.start_section"].problem == "" {
 		var listed []string
@@ -147,6 +180,66 @@ func configMistakes(r io.Reader) []configMistake {
 		same := func(name string) bool { return strings.EqualFold(name, at.value) }
 		if at.value != "" && len(listed) > 0 && !slices.ContainsFunc(listed, same) {
 			found["ui.start_section"] = configMistake{at.line, at.text, strconv.Quote(at.value) + " is not in library, ignored"}
+		}
+	}
+	// the videos' section is there only with videos on
+	if at, ok := sections["ui.library"]; ok && found["ui.library"].problem == "" && !configBool(values, "ui.video", false) {
+		for _, name := range sectionList(at.value) {
+			if sec, ok := sectionNamed(name); ok && sec == secVideos {
+				found["ui.library"] = configMistake{at.line, at.text, sectionNames[secVideos] + " needs video = true, ignored"}
+			}
+		}
+	}
+	// the visualizer to start with has to be one "v" goes through
+	if at, ok := all[keyVizStyle]; ok && found[keyVizStyle].problem == "" {
+		if mode, ok := vizNamed(at.value); ok && !slices.Contains(vizRotation(values), mode) {
+			found[keyVizStyle] = configMistake{at.line, at.text,
+				at.value + " is not in [visualizer] styles, using the first of those"}
+		}
+	}
+	switch spec, key, problem := layoutSpec(values); {
+	case problem != "":
+		at := all[key]
+		found[key] = configMistake{at.line, at.text, problem + ", using the standard layout"}
+	case spec != nil:
+		for _, key := range layoutOverrides {
+			if at, ok := all[key]; ok && found[key].problem == "" {
+				found[key] = configMistake{at.line, at.text, "[ui.layout] takes its place on the Player tab"}
+			}
+		}
+	}
+	// each named layout on its own
+	var named []string
+	for key := range values {
+		if name, _, ok := layoutNameOf(key); ok && !slices.Contains(named, name) {
+			named = append(named, name)
+		}
+	}
+	for _, name := range named {
+		with := asLayout(values, name)
+		spec, key, problem := layoutSpec(with)
+		where := func(setting string) string { return layoutPrefix + name + "." + setting }
+		if problem == "" && spec == nil {
+			for _, setting := range layoutKeys {
+				if _, ok := with["ui.layout."+setting]; ok {
+					key, problem = "ui.layout."+setting, "no columns or rows"
+				}
+			}
+		}
+		if problem == "" && name == standardLayout {
+			for _, setting := range layoutKeys {
+				if _, ok := with["ui.layout."+setting]; ok {
+					key, problem = "ui.layout."+setting, "the standard layout is [ui.layout]"
+				}
+			}
+		}
+		if problem != "" {
+			at := all[where(strings.TrimPrefix(key, "ui.layout."))]
+			found[where("")] = configMistake{at.line, at.text, problem + ", this layout is left out"}
+		} else if style, ok := all[where("visualizer_style")]; ok {
+			if _, ok := vizNamed(style.value); !ok {
+				found[where("style")] = configMistake{style.line, style.text, "unknown visualizer, ignored"}
+			}
 		}
 	}
 	for _, m := range found {
@@ -171,6 +264,9 @@ func loadConfigMistakes() []configMistake {
 }
 
 func configProblem(key, value string) string {
+	if strings.HasPrefix(key, keySection) || strings.HasPrefix(key, commandSection) {
+		return "" // checked together
+	}
 	// genres are not a fixed set, so these keys are not in configKeys
 	if strings.HasPrefix(key, genreSection) {
 		if presetNamed(value) == nil {
@@ -180,8 +276,8 @@ func configProblem(key, value string) string {
 	}
 	setting, known := configKeys[key]
 	if !known {
-		if section, _, ok := strings.Cut(key, "."); ok {
-			return "unknown setting in [" + section + "], ignored"
+		if i := strings.LastIndexByte(key, '.'); i > 0 {
+			return "unknown setting in [" + key[:i] + "], ignored"
 		}
 		return "unknown setting, ignored"
 	}
@@ -189,6 +285,10 @@ func configProblem(key, value string) string {
 	case kindTheme:
 		if value != "" && value != "system" && themeByName(value) == nil {
 			return "unknown theme, using " + themes[0].name
+		}
+	case kindClock:
+		if _, ok := clockMinutes(value); !ok {
+			return "not a time like 07:00, using " + setting.def
 		}
 	case kindColor:
 		if value != "" && !hexColorValue.MatchString(value) {
@@ -223,15 +323,21 @@ func configProblem(key, value string) string {
 		if r := ranges[key]; rangeSetting(map[string]string{key: value}, key, r[0]-1, r[0], r[1]) < r[0] {
 			return fmt.Sprintf("not a number from %d to %d, using %s", r[0], r[1], setting.def)
 		}
+	case kindStyles:
+		names := sectionList(value)
+		if len(names) == 0 {
+			return "empty, using all visualizers"
+		}
+		for _, name := range names {
+			if _, ok := vizNamed(name); !ok {
+				return "unknown visualizer " + name + ", ignored"
+			}
+		}
 	case kindSections:
 		for _, name := range sectionList(value) {
 			if _, ok := sectionNamed(name); !ok {
 				return "unknown library section " + name + ", ignored"
 			}
-		}
-	case kindInt:
-		if _, err := strconv.Atoi(value); err != nil {
-			return "not a number, using " + setting.def
 		}
 	}
 	return ""

@@ -89,6 +89,10 @@ func (m model) changeVolume(delta int) (model, tea.Cmd) {
 	default:
 		level = max(level+delta, 0)
 	}
+	return m.setVolume(level)
+}
+
+func (m model) setVolume(level int) (model, tea.Cmd) {
 	if m.sysOK {
 		m.sysLevel, m.sysMuted = level, false
 		m.applyVolume()

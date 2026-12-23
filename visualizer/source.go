@@ -25,6 +25,8 @@ type Source interface {
 
 type Frame struct {
 	Bands  [32]float64
+	Wave   [WaveLen]float32 // the newest samples, -1 to 1
+	Levels [2]float64       // left and right, 0 to 1
 	Source string
 	Live   bool
 	At     time.Time

@@ -15,6 +15,23 @@ type fakeWindowController struct {
 	parkErr       error
 	ensureErr     error
 	minimizeErr   error
+	showCalls     int
+	hideCalls     int
+	large         bool
+	room          videoRoom
+	showErr       error
+}
+
+func (f *fakeWindowController) showVideo(_ context.Context, large bool, room videoRoom) error {
+	f.room = room
+	f.showCalls++
+	f.large = large
+	return f.showErr
+}
+
+func (f *fakeWindowController) hideVideo(context.Context) error {
+	f.hideCalls++
+	return nil
 }
 
 func (f *fakeWindowController) parkOffscreen(context.Context) error {

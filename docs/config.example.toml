@@ -17,11 +17,30 @@
 # border_dim = "#3A3A3C"
 # sel_bg     = "#2C2C2E"
 
+# A theme for the day and one for the night, switching while amtui runs. Set
+# day, night or both; the one left out uses name. Times are 24-hour.
+# day = "catppuccin"
+# night = "tokyonight"
+# day_starts = "07:00"
+# night_starts = "19:00"
+
 [ui]
 start_tab = "player"    # the tab shown at start: "player" or "library"
 scroll_titles = true    # false cuts long names with "…" instead of scrolling
 confirm_quit = true     # false makes "q" quit without asking
 notify = true           # a desktop notification for each new song (notify-send)
+# screensaver shows the cover and the lyrics over the whole screen after
+# screensaver_after minutes without a key or click; any key brings it back.
+screensaver = false
+screensaver_after = 5   # minutes, 1 to 240
+# A language, such as "ja" or "en-US", puts Apple's translation under each lyric
+# line, for the songs that have one. "T" hides and shows it.
+# lyrics_translation = "ja"
+
+# Music videos, played in a window of their own (V changes its size). false
+# keeps them out of search and lists. true needs a browser with a window, so
+# [browser] headless has no effect then, except where there is no display.
+# video = true
 
 # Panels of the Player tab. Whatever is left takes the room of a hidden one;
 # with both the visualizer and the lyrics hidden, show_queue has no effect.
@@ -30,7 +49,13 @@ show_lyrics = true
 queue_width = 42        # the left column of either tab, in percent of the screen (25 to 60)
 border = "rounded"      # "rounded", "square", "double" or "none"
 time = "total"          # after the progress bar: "total" or "remaining"
+# The clock panel: "dots", "ascii" (the start screen's letters) or "text", the
+# plain one, which a panel too small for the others shows as well.
+clock_style = "dots"
 show_hints = true       # the key hints at the bottom right
+# "large" is four rows with the cover; "compact" two. Terminals smaller than
+# 80x28 get the compact one either way.
+player_bar = "large"
 # The library's sections and their order, all of them by default. They are the
 # names its menu shows.
 # library = ["Playlists", "Albums", "Songs"]
@@ -40,14 +65,85 @@ volume_step = 5         # what the up and down arrows change the volume by (1 to
 nerd_icons = true       # false marks explicit songs with a plain E
 mouse = true
 
+# The Player tab's panels, placed as you like. Without this the standard layout
+# is shown. It takes the place of show_queue, show_lyrics, queue_width and
+# [visualizer] enabled.
+#
+# Give columns (with widths) or rows (with heights), left to right or top to
+# bottom, each listing its panels in order: "queue", "lyrics", "visualizer", or
+# "space" for a blank. A panel not named is not shown. Numbers are percentages
+# of the area between the tabs and the player bar; 0 or no number is an equal
+# share of what is left.
+#
+# A number after a name is its height in a column, or its width in a row. To
+# make a panel narrower than its column, add width= (percent of the column) and
+# "left", "center" (the default) or "right"; in rows, height= and "top",
+# "center" or "bottom".
+#
+# A list inside a group is split the other way: side by side inside a column,
+# stacked inside a row, and so on as deep as you like. It takes its share like
+# an entry without a number, and numbers inside it are percentages of it.
+# Outer numbers are of the whole area.
+#
+# A terminal too small for the layout shows the named panels the standard way.
+#
+# visualizer_style is the visualizer every start begins with, one of those listed
+# under [visualizer] below. "v" still cycles. Without it the last one chosen is
+# shown. It works with or without columns or rows. It goes under the header ui.layout, as in
+# the line visualizer_style = "torus".
+#
+# Beside "queue", "lyrics" and "visualizer" a layout can name these panels,
+# shown only where a layout names them:
+#   cover, info, artist, album, discography, credits, editorial, equalizer,
+#   key_tempo, clock, logo, big_title, big_lyric, stats, heatmap, most_played,
+#   favorites, recently_added, shuffle_pick, rediscover
+# album, equalizer, favorites, credits, editorial, discography,
+# recently_added, shuffle_pick, rediscover and most_played take the keys with
+# Tab. stats, heatmap, most_played and rediscover keep a record of what amtui
+# plays in the file stats beside this one.
+#
+# More layouts go under their own names, written like ui.layout; "L" goes
+# through them and the last one used comes back at the next start.
+## [ui.layouts.work]
+## columns = [["queue"], ["album", "discography"], ["clock"]]
+##
+## [ui.layouts.big]
+## rows = [["big_title"], ["big_lyric"]]
+## visualizer_style = "fire"
+#
+# Four examples; take one without the leading ##.
+## [ui.layout]
+## columns = [["space"], ["visualizer 60", "lyrics 40"], ["space"], ["queue"]]
+## widths = [0, 40, 0, 30]
+##
+## columns = [
+##   ["queue"],
+##   ["visualizer 60 width=50 right", "lyrics 40"],
+## ]
+##
+## rows = [["visualizer"], ["queue 40 height=80 bottom", "lyrics"]]
+## heights = [40, 60]
+##
+## columns = [
+##   ["queue"],
+##   ["visualizer 60", ["lyrics", "space 25"]],
+## ]
+## widths = [30, 70]
+
 [visualizer]
 enabled = true # false hides it, and with it the pulse
 peaks = true   # falling peak markers above the spectrum bars
 pulse = true   # accent brightness pulses with the bass
 
-# The shape — bars, torus or sphere — is not set here. Press "v" to cycle it;
-# the choice is remembered in ~/.config/amtui/vizmode, the same way the theme
-# is, so toggling it never rewrites this file and loses your comments.
+# Press "v" to cycle the shape; the choice is remembered in
+# ~/.config/amtui/vizmode, so toggling it never rewrites this file and loses
+# your comments. styles names the shapes "v" goes through, in that order; without
+# it, all of these:
+#   bars, torus, sphere, mirror, wave, wave_filled, spectrogram, radial,
+#   ellipse, lorenz, particles, starfield, waterfall, fire, pulse, vu
+# styles = ["bars", "mirror", "wave", "vu"]
+# To begin every start with one shape instead, set
+# visualizer_style under [ui.layout] above.
 
 # Scrobbling is off until all three parts are in place. Create the key and
 # secret at https://www.last.fm/api/account/create, put them here, then run
@@ -95,8 +191,6 @@ enabled = true
 # true draws covers as a blocky mosaic. Terminals without sixel support show
 # the mosaic either way.
 mosaic = false
-# Hide the cover when fewer than this many columns would be left for lyrics.
-min_lyrics_width = 30
 
 # The "Auto" equalizer preset picks by genre. Lines here add to or replace the
 # built-in choices: a genre as Apple names it in English, and a preset (Flat,
@@ -104,3 +198,58 @@ min_lyrics_width = 30
 # Loudness, Pop, Rock, Treble Boost or Vocal).
 # [equalizer.genres]
 # "Anime" = "Pop"
+
+# Keys. These are the ones amtui has without this section; change only what you
+# like. A value is one key or an array of keys, [] for none: a single character
+# (any script), "space", "tab", "shift+up", "ctrl+x", "alt+x", "f1" ... "f12",
+# "home", "end", "pgup", "pgdown", "backspace", "delete", "insert".
+# Esc, Enter, the arrows and Ctrl+C always do what they do; h and l also act as
+# left and right. An action with [] has no key until you give it one: it is in
+# the ":" list by name. Boxes you type in
+# are not affected.
+# [keys]
+# play_pause = "space"
+# next = "n"
+# previous = "p"
+# shuffle = "s"
+# repeat = "r"
+# mute = "M"
+# sleep_timer = "t"
+# tab_switch = "g"
+# focus = "tab"
+# up = "k"
+# down = "j"
+# search = "/"
+# filter = "f"
+# song_menu = "m"
+# play_next = "A"
+# play_last = "a"
+# remove = "x"
+# move_up = "shift+up"
+# move_down = "shift+down"
+# visualizer = "v"
+# next_layout = "L"
+# equalizer = []
+# eq_presets = "P"
+# eq_bypass = "b"
+# eq_flat = "0"
+# lyrics_earlier = []
+# lyrics_later = []
+# translation = []
+# video_size = []
+# commands = ":"
+# output = []
+# account = []
+# reload = []
+# help = "?"
+# quit = "q"
+
+# Your own commands for the ":" list. A name, in any script, for one action or
+# an array of them, run in order. An action is an entry of the list by its name,
+# an action of [keys], another of your commands, or a command with a value:
+# "volume 40", "seek 1:30", "sleep 20" (minutes; also 90s, 1h). Whatever asks
+# before it does something still asks, and the rest of the list is not run.
+# [commands]
+# quiet = "volume 20"
+# night = ["quiet", "sleep 45", "theme: nord"]
+# "my radio" = "playing song: start station"

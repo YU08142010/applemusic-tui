@@ -17,6 +17,8 @@ import (
 	cdpnetwork "github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+
+	"github.com/YU08142010/applemusic-tui/textsafe"
 )
 
 type Track struct {
@@ -37,19 +39,25 @@ type State struct {
 	Volume       int // 0..100
 	Shuffle      bool
 	Live         bool // a live station: no length, no seeking
-	Repeat       int  // 0 off, 1 one, 2 all
-	Now          Track
-	Queue        []Track
-	QueuePos     int
-	EQ           bool   // the Web Audio EQ graph is attached to the current <audio> element
-	Err          string // last swallowed action rejection, read-and-clear
-	Station      bool   // the queue is a station's, which is Apple's to fill
+	// Fine is a position to the fraction of a second, not MusicKit's whole
+	// seconds; At is when it was read.
+	Fine     bool
+	At       time.Time
+	Repeat   int // 0 off, 1 one, 2 all
+	Now      Track
+	Queue    []Track
+	QueuePos int
+	EQ       bool   // the Web Audio EQ graph is attached to the current <audio> element
+	Err      string // last swallowed action rejection, read-and-clear
+	Station  bool   // the queue is a station's, which is Apple's to fill
 }
 
 type windowController interface {
 	parkOffscreen(context.Context) error
 	ensurePlayable(context.Context) error
 	minimize(context.Context) error
+	showVideo(ctx context.Context, large bool, room videoRoom) error
+	hideVideo(context.Context) error
 }
 
 type cdpWindowController struct{}
@@ -63,6 +71,9 @@ type Engine struct {
 	autoplay bool
 	windows  windowController
 	fresh    bool // signed in or out this run, not yet safe on disk
+
+	videoShown, videoLarge bool
+	videoRoom              videoRoom
 }
 
 // freshSignIn marks the context of a browser that was just signed in.
@@ -74,8 +85,17 @@ func profileDir() (string, error) {
 		return "", err
 	}
 	d := filepath.Join(home, ".config", "amtui", "chrome")
-	return d, os.MkdirAll(d, 0o755)
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return d, err
+	}
+	// it holds the sign-in; earlier versions left it open to others to read
+	return d, os.Chmod(d, 0o700)
 }
+
+// browserFeaturesOff is what amtui's browser does without. Translate: no popup
+// over videos. HardwareMediaKeyHandling: amtui is the player that media keys
+// and MPRIS see, not the browser beside it.
+var browserFeaturesOff = []string{"IntensiveWakeUpThrottling", "Translate", "HardwareMediaKeyHandling"}
 
 // browserMode is how the player's browser is put out of sight.
 type browserMode int
@@ -87,48 +107,51 @@ const (
 )
 
 func launch(dir string, mode browserMode) (context.Context, []context.CancelFunc) {
-	opts := []chromedp.ExecAllocatorOption{
-		chromedp.NoFirstRun,
-		chromedp.NoDefaultBrowserCheck,
-		chromedp.UserDataDir(dir),
-		chromedp.Flag("autoplay-policy", "no-user-gesture-required"),
-		chromedp.Flag("hide-crash-restore-bubble", true),
-		chromedp.Flag("disable-session-crashed-bubble", true),
+	browser := browserPath()
+	args := []string{
+		"--remote-debugging-pipe", // never a port: see pipe.go
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--user-data-dir=" + dir,
+		"--autoplay-policy=no-user-gesture-required",
+		"--hide-crash-restore-bubble",
+		"--disable-session-crashed-bubble",
 		// The browser stays headed and normal through initial playback setup,
 		// then minimizes. Keep Chrome from throttling its background page.
-		chromedp.Flag("disable-background-timer-throttling", true),
-		chromedp.Flag("disable-backgrounding-occluded-windows", true),
-		chromedp.Flag("disable-renderer-backgrounding", true),
-		chromedp.Flag("disable-ipc-flooding-protection", true),
+		"--disable-background-timer-throttling",
+		"--disable-backgrounding-occluded-windows",
+		"--disable-renderer-backgrounding",
+		"--disable-ipc-flooding-protection",
 		// a crash report holds pieces of memory
-		chromedp.Flag("disable-breakpad", true),
-		chromedp.Flag("disable-crash-reporter", true),
-		chromedp.Flag("disable-features", "IntensiveWakeUpThrottling"),
-	}
-	if p := browserPath(); p != "" {
-		opts = append(opts, chromedp.ExecPath(p))
+		"--disable-breakpad",
+		"--disable-crash-reporter",
+		// one switch only: Chrome heeds the last.
+		disableFeatures(browser, browserFeaturesOff...),
 	}
 	if os.Getenv("AMTUI_DEBUG") != "" {
-		opts = append(opts, chromedp.Flag("auto-open-devtools-for-tabs", true))
+		args = append(args, "--auto-open-devtools-for-tabs")
+	}
+	if appWindow(mode) {
+		args = append(args, "--app="+appAddress)
 	}
 	switch mode {
 	case modeParked:
 		// Headed window moved out of sight, the default. open() reapplies the
 		// offscreen bounds via CDP.
-		opts = append(opts,
-			chromedp.Flag("window-position", "-32000,-32000"),
-			chromedp.Flag("window-size", "1000,700"),
-		)
+		args = append(args, "--window-position=-32000,-32000", "--window-size=1000,700")
 	case modeHeadless:
-		// Not chromedp.Headless: that also mutes the browser.
-		opts = append(opts,
-			chromedp.Flag("headless", "new"),
-			chromedp.Flag("window-size", "1000,700"),
-		)
+		// "new": the old headless mode has no sound.
+		args = append(args, "--headless=new", "--window-size=1000,700")
 	}
-	actx, acancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	ctx, ccancel := chromedp.NewContext(actx)
-	return ctx, []context.CancelFunc{ccancel, acancel}
+	// Chrome needs this to run as root, as in a container.
+	if os.Getuid() == 0 {
+		args = append(args, "--no-sandbox")
+	}
+	// a blank first page, not the welcome page
+	args = append(args, "about:blank")
+	// The sound is amtui's in mixers, and the system remembers its output
+	// and volume apart from those of the user's own Chrome.
+	return newPipeContext(browser, args, []string{"PULSE_PROP_OVERRIDE=application.name=amtui"})
 }
 
 func closeAll(cancels []context.CancelFunc) {
@@ -146,7 +169,23 @@ var quitBrowser = func(ctx context.Context, cancels []context.CancelFunc) error 
 	defer closeAll(cancels)
 	tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	return chromedp.Cancel(tctx)
+	p := browserOf(ctx)
+	if p == nil {
+		return chromedp.Cancel(tctx)
+	}
+	p.quit.Store(true)
+	// Cancel ends the context, and tctx with it: the wait has its own.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer wcancel()
+	err := chromedp.Cancel(tctx)
+	ok, werr := p.closed(wctx)
+	switch {
+	case werr != nil:
+		return werr
+	case ok: // whether or not its last answer arrived
+		return nil
+	}
+	return err
 }
 
 func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, error) {
@@ -155,6 +194,11 @@ func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, 
 	}
 	if err := keepNothing(dir); err != nil {
 		return nil, nil, fmt.Errorf("preparing the browser profile: %w", err)
+	}
+	if appWindow(mode) && onHyprland() {
+		tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		hideFromTheStart(tctx)
+		cancel()
 	}
 	ctx, cancels := launch(dir, mode)
 	if err := chromedp.Run(ctx, installLanguage(language), chromedp.Navigate("https://music.apple.com/")); err != nil {
@@ -268,7 +312,13 @@ func (e *Engine) prepareReloadLocked() error {
 	if !e.park {
 		return nil
 	}
-	e.primed = false
+	// a floating video is pinned, and a pinned window stays where it is
+	if e.videoShown {
+		tctx, cancel := context.WithTimeout(e.ctx, 750*time.Millisecond)
+		_ = e.windowController().hideVideo(tctx)
+		cancel()
+	}
+	e.primed, e.videoShown = false, false
 	if err := e.parkOffscreenLocked(); err != nil {
 		return fmt.Errorf("reload: restoring browser window offscreen: %w", err)
 	}
@@ -276,7 +326,7 @@ func (e *Engine) prepareReloadLocked() error {
 }
 
 func (e *Engine) updateWindowLifecycleLocked(engineReady, hiddenStall bool) {
-	if !e.park {
+	if !e.park || e.videoShown {
 		return
 	}
 	if e.primed && hiddenStall {
@@ -352,6 +402,9 @@ func signIn(dir string, mode browserMode, status func(string), ask Asker) (conte
 	case modeVisible:
 		return context.WithValue(vctx, freshSignIn{}, true), vcancels, nil
 	case modeParked:
+		if Video {
+			break // the sign-in window is no app window: quit and open one
+		}
 		// Keep the browser that just authenticated. Closing it and reopening
 		// the profile races Chromium's on-disk session flush: the process is
 		// killed (SIGKILL) before it persists the MusicKit cookies, so the
@@ -367,7 +420,7 @@ func signIn(dir string, mode browserMode, status func(string), ask Asker) (conte
 		}
 		return context.WithValue(vctx, freshSignIn{}, true), vcancels, nil
 	}
-	// Headless cannot take over a window, so this one has to quit cleanly.
+	// Headless and video cannot take over a window, so this one has to quit cleanly.
 	status("login detected — restarting without a window…")
 	return reopen(dir, mode, vctx, vcancels)
 }
@@ -419,8 +472,7 @@ func Connect(autoplay, headless bool, lang, store string, status func(string), a
 		closeAll(cancels)
 		return nil, err
 	}
-	var ok bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(autoplayScript(autoplay), &ok))
+	setupPage(ctx, autoplay)
 	status("connected")
 	return &Engine{
 		ctx:      ctx,
@@ -433,8 +485,16 @@ func Connect(autoplay, headless bool, lang, store string, status func(string), a
 }
 
 func (e *Engine) Close() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	// a question the browser is not answering is not waited out
+	for until := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if e.mu.TryLock() {
+			defer e.mu.Unlock()
+			break
+		}
+		if time.Now().After(until) {
+			break
+		}
+	}
 	// a fresh sign-in or sign-out is written out before the browser goes
 	if e.fresh {
 		_ = quitBrowser(e.ctx, e.cancels)
@@ -442,10 +502,8 @@ func (e *Engine) Close() {
 	}
 	// ponytail: SIGKILL instead of graceful Browser.close — instant quit,
 	// profile survives, crash-restore bubbles are suppressed by flags.
-	if c := chromedp.FromContext(e.ctx); c != nil && c.Browser != nil {
-		if p := c.Browser.Process(); p != nil {
-			_ = p.Kill()
-		}
+	if p := browserOf(e.ctx); p != nil {
+		p.kill()
 	}
 	closeAll(e.cancels)
 }
@@ -458,7 +516,7 @@ func awaitPromise(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
 func (e *Engine) do(js string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.park && !e.primed {
+	if e.park && !e.primed && !e.videoShown {
 		_ = e.ensurePlayableLocked()
 	}
 	tctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
@@ -476,7 +534,15 @@ func (e *Engine) evalJSON(js string, out any) error {
 	if err := chromedp.Run(tctx, chromedp.Evaluate(js, &raw, awaitPromise)); err != nil {
 		return err
 	}
-	return json.Unmarshal([]byte(raw), out)
+	return decode([]byte(raw), out)
+}
+
+// decode is json.Unmarshal for what Apple Music answers: none of its text may
+// drive the terminal it is shown in.
+func decode(b []byte, out any) error {
+	err := json.Unmarshal(b, out)
+	textsafe.All(out)
+	return err
 }
 
 type jsTrack struct {
@@ -494,7 +560,7 @@ type jsTrack struct {
 
 func (t jsTrack) track() Track {
 	return Track{
-		ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Kind: t.Kind,
+		ID: t.ID, Title: textsafe.Line(t.Title), Artist: textsafe.Line(t.Artist), Album: textsafe.Line(t.Album), Kind: t.Kind,
 		Duration: time.Duration(t.DurMs) * time.Millisecond,
 		Art:      t.Art,
 		Next:     t.Next,
@@ -527,15 +593,21 @@ func (e *Engine) State() (State, error) {
 		Volume       int       `json:"volume"`
 		Shuffle      bool      `json:"shuffle"`
 		Live         bool      `json:"live"`
+		Fine         bool      `json:"fine"`
 		Station      bool      `json:"station"`
+		Over         bool      `json:"over"` // the queue has played to its end
 		Repeat       int       `json:"repeat"`
 		Now          *jsTrack  `json:"now"`
 		QueuePos     int       `json:"queuePos"`
 		Queue        []jsTrack `json:"queue"`
 	}
+	asked := time.Now()
 	if err := e.evalJSON(stateJS, &raw); err != nil {
 		return State{}, err
 	}
+	// read somewhere between the question and the answer
+	at := asked.Add(time.Since(asked) / 2)
+	e.updateVideoLocked(raw.Now != nil && raw.Now.Kind == "video" && !raw.Over)
 	e.updateWindowLifecycleLocked(raw.EngineReady, raw.HiddenStall)
 	st := State{
 		Authed:       raw.Authed,
@@ -544,7 +616,8 @@ func (e *Engine) State() (State, error) {
 		Pos:          time.Duration(raw.Pos * float64(time.Second)),
 		Dur:          time.Duration(raw.Dur * float64(time.Second)),
 		Volume:       raw.Volume, Shuffle: raw.Shuffle, Live: raw.Live, Repeat: raw.Repeat,
-		Station:  raw.Station,
+		Station: raw.Station,
+		Fine:    raw.Fine, At: at,
 		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err,
 	}
 	if raw.Now != nil {
@@ -586,13 +659,15 @@ func (e *Engine) SetEQ(gains [10]int) error {
 	return e.do(fmt.Sprintf(eqJS, string(b)))
 }
 
-var kinds = map[string]bool{"song": true, "album": true, "playlist": true, "station": true}
+// kinds maps what can be played to what MusicKit calls it.
+var kinds = map[string]string{"song": "song", "album": "album", "playlist": "playlist", "station": "station", "video": "musicVideo"}
 
 func (e *Engine) Play(kind, id string) error {
-	if !kinds[kind] {
+	name := kinds[kind]
+	if name == "" {
 		return fmt.Errorf("unknown kind %q", kind)
 	}
-	return e.do(fmt.Sprintf(playItemJS, kind, jsStr(id)))
+	return e.do(fmt.Sprintf(playItemJS, name, jsStr(id)))
 }
 
 // QueueSongsNext puts these songs, in this order, after the current one.
@@ -605,12 +680,21 @@ func (e *Engine) QueueSongsLast(ids []string) error {
 	return e.queueSongs("playLater", "__amtuiLast", ids)
 }
 
+// QueueVideo puts a music video after the current song, or at the end.
+func (e *Engine) QueueVideo(id string, last bool) error {
+	method, mark := "playNext", "__amtuiNext"
+	if last {
+		method, mark = "playLater", "__amtuiLast"
+	}
+	return e.do(fmt.Sprintf(queueAddJS, method, jsStr(id), mark, "musicVideo"))
+}
+
 func (e *Engine) queueSongs(method, mark string, ids []string) error {
 	list, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	return e.do(fmt.Sprintf(queueAddJS, method, list, mark))
+	return e.do(fmt.Sprintf(queueAddJS, method, list, mark, "songs"))
 }
 
 // RemoveFromQueue takes out the song at i, if it is still id and yet to play.
@@ -634,7 +718,7 @@ func (e *Engine) Genres(id string) ([]string, error) {
 		return nil, err
 	}
 	var genres []string
-	err := json.Unmarshal([]byte(raw), &genres)
+	err := decode([]byte(raw), &genres)
 	return genres, err
 }
 
@@ -652,7 +736,7 @@ func (e *Engine) SongLinks(id string) (SongLinks, error) {
 		Album  *jsTrack `json:"album"`
 		Err    string   `json:"err"`
 	}
-	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+	if err := decode([]byte(raw), &res); err != nil {
 		return SongLinks{}, err
 	}
 	if res.Err != "" {
@@ -682,14 +766,6 @@ func (e *Engine) Search(term string) ([]Track, error) {
 		return nil, err
 	}
 	return tracks(raw), nil
-}
-
-// Suggestions is what Apple offers to search for, given the start of it.
-func (e *Engine) Suggestions(term string) ([]string, error) {
-	var out []string
-	err := e.api(&out, `const b = await ask('/v1/catalog/' + sf + '/search/suggestions', { term: %s, kinds: 'terms', limit: 5 });
-      return ((b.results || {}).suggestions || []).map((s) => s.searchTerm || s.displayTerm).filter(Boolean);`, term)
-	return out, err
 }
 
 // Account is who the browser profile is signed in as. Name and Handle are empty
@@ -754,8 +830,7 @@ func (e *Engine) Reload() error {
 	if err := matchStorefront(e.ctx); err != nil {
 		return err
 	}
-	var ok bool
-	_ = chromedp.Run(e.ctx, chromedp.Evaluate(autoplayScript(e.autoplay), &ok))
+	setupPage(e.ctx, e.autoplay)
 	return nil
 }
 

@@ -47,9 +47,18 @@ func (m *model) saveResume() {
 	if !m.resume || m.st.Live || m.st.Station || i < 0 || i >= len(q) || resumePath() == "" {
 		return
 	}
-	r := resumeState{IDs: make([]string, len(q)), Index: i, Pos: int(m.st.Pos / time.Second)}
+	// a queue of songs is what can be loaded again
+	if q[i].Kind == videoKind {
+		return
+	}
+	r := resumeState{IDs: make([]string, 0, len(q)), Pos: int(m.st.Pos / time.Second)}
 	for j, t := range q {
-		r.IDs[j] = t.ID
+		if j == i {
+			r.Index = len(r.IDs)
+		}
+		if t.Kind != videoKind {
+			r.IDs = append(r.IDs, t.ID)
+		}
 	}
 	if d := r.Pos - m.saved.Pos; r.Index == m.saved.Index && d > -resumeEvery && d < resumeEvery && slices.Equal(r.IDs, m.saved.IDs) {
 		return
@@ -74,7 +83,7 @@ func (m *model) dropResume() {
 
 // restoreCmd loads the last queue, once, when the player is first ready.
 func (m *model) restoreCmd() tea.Cmd {
-	if !m.resume || m.restored {
+	if (!m.resume && !m.resumeOnce) || m.restored {
 		return nil
 	}
 	m.restored = true

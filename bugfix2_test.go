@@ -33,7 +33,7 @@ func TestTypingAfterEnterIsStillTyping(t *testing.T) {
 	m = tap(m, "c")
 	m = feed(m, searchMsg{seq: seq, res: []engine.Track{{ID: "1", Kind: "song"}}})
 	m = tap(m, "m", "a")
-	if m.sQuery != "abcma" || !m.sInput || m.menu != nil || m.sBusy || len(m.sRes) != 0 {
+	if m.sQuery != "abcma" || !m.sInput || m.menu != nil || !m.sBusy || len(m.curList()) != 0 {
 		t.Fatalf("query %q input %v menu %v busy %v", m.sQuery, m.sInput, m.menu != nil, m.sBusy)
 	}
 }
@@ -44,7 +44,7 @@ func TestMenuKeepsTheChosenRow(t *testing.T) {
 	m.menu = &popupMenu{kind: menuSong, song: song, playlist: "p.1"}
 	rows := m.menu.entries(m)
 	m.menu.sel = len(rows) - 1 // Song Info
-	m.gotSongStatus(songStatusMsg{id: "i.1", own: true, status: engine.SongStatus{InLibrary: true, LibraryID: "i.1"}})
+	m.gotSongStatus(songStatusMsg{id: "i.1", playlist: m.menu.playlist, own: true, status: engine.SongStatus{InLibrary: true, LibraryID: "i.1"}})
 	if got := m.menu.entries(m)[m.menu.sel].act; got != actInfo {
 		t.Fatalf("chosen row became %d", got)
 	}
@@ -140,10 +140,10 @@ func TestOnlyLyricTextSeeks(t *testing.T) {
 	if _, cmd, _ := m.lyricsMouse(border, lay); cmd == nil {
 		t.Error("a line does not seek")
 	}
-	m.art = testImage()
-	border.X = lay.leftW + 2 // the cover
-	if _, cmd, _ := m.lyricsMouse(border, lay); cmd != nil {
-		t.Error("the cover seeks")
+	m.art = testImage() // no cover in the panel: the lines start at its edge
+	border.X = lay.leftW + 2
+	if _, cmd, _ := m.lyricsMouse(border, lay); cmd == nil {
+		t.Error("the start of a line does not seek")
 	}
 }
 

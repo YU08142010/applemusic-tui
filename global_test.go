@@ -44,6 +44,7 @@ func TestFontIsSoughtForTheCharacter(t *testing.T) {
 	asked := filepath.Join(dir, "asked")
 	os.WriteFile(filepath.Join(dir, "fc-list"), []byte("#!/bin/sh\necho \"$1\" >>"+asked+"\n"), 0o755)
 	t.Setenv("PATH", dir)
+	delete(noFont, 'ก') // asked for again when the test is repeated
 	fontFor('ก')
 	b, _ := os.ReadFile(asked)
 	if !strings.Contains(string(b), ":charset=e01:") {

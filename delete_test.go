@@ -34,7 +34,7 @@ func TestRemovingASongAsksFirst(t *testing.T) {
 	if v := screen(m); strings.Contains(v, "Remove from") {
 		t.Fatal("offered before it is known")
 	}
-	m = feed(m, songStatusMsg{id: "i.b", status: engine.SongStatus{InLibrary: true, LibraryID: "i.b"}, own: true})
+	m = feed(m, songStatusMsg{id: "i.b", playlist: "p.1", status: engine.SongStatus{InLibrary: true, LibraryID: "i.b"}, own: true})
 	has(t, m, "Remove from Playlist", "Remove from Library")
 	x, y := find(t, m, "Remove from Playlist")
 	m = click(m, x, y)

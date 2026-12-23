@@ -15,8 +15,6 @@ const moreMock = `(() => {
     __calls.push(path);
     if (path === '/v1/me/recent/played/tracks') return res([it('1', 'songs', 'Song'), it('i.2', 'library-songs', 'Mine'), it('1', 'songs', 'Song')]);
     if (path === '/v1/me/recent/played') return res([it('l.1', 'library-albums', 'Album')]);
-    if (path === '/v1/catalog/jp/search/suggestions') return { data: { results: { suggestions: [
-      { kind: 'terms', searchTerm: params.term + 'line', displayTerm: params.term + 'line' }, { kind: 'terms', searchTerm: 'hotel' }] } } };
     if (path === '/v1/catalog/jp/artists/5') __views = params.views;
     if (path === '/v1/catalog/jp/artists/5') return res([{ id: '5', attributes: { name: 'D' }, views: {
       singles: { data: [it('a2', 'albums', 'One')] } } }]);
@@ -49,12 +47,8 @@ func TestRecentSongs(t *testing.T) {
 	}
 }
 
-func TestSuggestionsAndTheRestOfAnArtist(t *testing.T) {
+func TestTheRestOfAnArtist(t *testing.T) {
 	e := more(t)
-	got, err := e.Suggestions("hot")
-	if err != nil || !slices.Equal(got, []string{"hotline", "hotel"}) {
-		t.Fatalf("%q %v", got, err)
-	}
 	a, err := e.Artist("5")
 	if err != nil || len(a.Singles) != 1 {
 		t.Fatalf("%+v %v", a, err)

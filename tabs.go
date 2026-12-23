@@ -33,8 +33,8 @@ func (m model) tabBox(body string, selected bool, padding int) string {
 	return box(body, width(body), 0, border)
 }
 
-func (m model) playerTab() string  { return m.screenTab("1 Player", !m.lib.open) }
-func (m model) libraryTab() string { return m.screenTab("2 Library", m.lib.open) }
+func (m model) playerTab() string  { return m.screenTab("Player", !m.lib.open) }
+func (m model) libraryTab() string { return m.screenTab("Library", m.lib.open) }
 
 // screenTab is lit when its screen is shown and the search box is not selected.
 func (m model) screenTab(name string, shown bool) string {
@@ -96,7 +96,7 @@ func (m model) tabAt(x, y int) int {
 // openSearch selects the search box. With nothing typed yet the dropdown lists
 // what was chosen before.
 func (m model) openSearch() (model, tea.Cmd) {
-	m.searchOpen, m.sInput, m.sSug = true, true, -1
+	m.searchOpen, m.sInput = true, true
 	if strings.TrimSpace(m.sQuery) == "" {
 		m.history, m.sSel = loadHistory(), 0
 	}

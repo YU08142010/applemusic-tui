@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("AMTUI_CONFIG_DIR", dir)
 	os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+	os.Setenv("WAYLAND_DISPLAY", "test") // videos need a screen
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -110,6 +111,7 @@ func TestClearingTheQueryBringsHistoryBack(t *testing.T) {
 		t.Fatalf("list = %v, cursor %d", got, m.sSel)
 	}
 	m, _ = press(m, runes("q"))
+	m = feed(m, searchMsg{seq: m.sSeq, res: mixed})
 	if len(m.curList()) != len(mixed) {
 		t.Fatal("typing should show the results again")
 	}
@@ -194,7 +196,7 @@ func TestAPageOnTheLibraryTab(t *testing.T) {
 	if got := click(m, x, y); got.page.open || got.lib.sec != secAlbums {
 		t.Errorf("page %t, section %d", got.page.open, got.lib.sec)
 	}
-	if got, _ := typeKeys(t, m, "1"); got.page.open || got.lib.open {
+	if got, _ := typeKeys(t, m, "g"); got.page.open || got.lib.open {
 		t.Error("switching tabs should close the page")
 	}
 }

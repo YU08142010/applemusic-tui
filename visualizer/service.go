@@ -119,12 +119,14 @@ func (s *Service) run() {
 				s.setTerminalError(fmt.Errorf("visualizer: source %q: %w", s.sourceName, err))
 				return
 			}
-			s.latest.Store(&Frame{
+			frame := &Frame{
 				Bands:  bands,
 				Source: s.sourceName,
 				Live:   true,
 				At:     time.Now(),
-			})
+			}
+			frame.Levels = s.analyzer.Wave(&frame.Wave)
+			s.latest.Store(frame)
 		}
 
 		if readErr != nil {

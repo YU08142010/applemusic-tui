@@ -74,10 +74,10 @@ func TestHiddenQueueKeysGoToThePlayer(t *testing.T) {
 		}
 	}
 	tab := func(n string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(n)} }
-	if press(tab("2")); m.focus != focusQueue {
+	if press(tab("g")); m.focus != focusQueue {
 		t.Error("the library keeps its panels")
 	}
-	if press(tab("1")); m.focus != focusPlayer {
+	if press(tab("g")); m.focus != focusPlayer {
 		t.Error("back on the player the queue is still hidden")
 	}
 }
@@ -136,7 +136,7 @@ func TestHidingHints(t *testing.T) {
 
 func TestLibrarySectionsAndOrder(t *testing.T) {
 	m := uiModel(t, 120, 30, "[ui]\nlibrary = [\"Radio\", \"albums\", \"Songs\"]\n")
-	m, _ = typeKeys(t, m, "2")
+	m, _ = typeKeys(t, m, "g")
 	menu := ansi.Strip(m.menuPanel(40, 20))
 	if strings.Contains(menu, "Playlists") || strings.Contains(menu, "Charts") ||
 		!(strings.Index(menu, "Radio") < strings.Index(menu, "Albums") && strings.Index(menu, "Albums") < strings.Index(menu, "Songs")) {

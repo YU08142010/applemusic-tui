@@ -27,14 +27,60 @@ type Server struct {
 	props *prop.Properties
 	ctl   Controls
 
-	mu   sync.Mutex // guards last, which D-Bus calls read
-	last State
+	mu        sync.Mutex // guards what D-Bus calls read
+	last      State
+	published bool
+	// what Play or Pause asked for, until the player can be heard again
+	asked   bool
+	askedAt time.Time
+}
+
+// askedFor is how long a request stands for the state not yet published.
+const askedFor = time.Second
+
+// toggleTo plays or pauses, unless that is already so or on its way.
+func (s *Server) toggleTo(playing bool) *dbus.Error {
+	s.mu.Lock()
+	now := s.last.Playing
+	if time.Since(s.askedAt) < askedFor {
+		now = s.asked
+	}
+	if now == playing {
+		s.mu.Unlock()
+		return nil
+	}
+	s.asked, s.askedAt = playing, time.Now()
+	s.mu.Unlock()
+	return toDBusError(s.ctl.PlayPause())
+}
+
+// toggle is the key that plays or pauses, whichever is next.
+func (s *Server) toggle() *dbus.Error {
+	s.mu.Lock()
+	now := s.last.Playing
+	if time.Since(s.askedAt) < askedFor {
+		now = s.asked
+	}
+	s.asked, s.askedAt = !now, time.Now()
+	s.mu.Unlock()
+	return toDBusError(s.ctl.PlayPause())
+}
+
+// take is what of st is new to publish.
+func (s *Server) take(st State) changes {
+	c := changed(s.lastState(), st, s.published)
+	s.published = true
+	return c
 }
 
 // remember records the state just published.
 func (s *Server) remember(st State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// the player has been heard since what was asked of it
+	if st.Playing != s.last.Playing {
+		s.askedAt = time.Time{}
+	}
 	s.last = st
 }
 
@@ -165,21 +211,24 @@ func (s *Server) Update(st State) {
 	if s == nil || s.props == nil {
 		return
 	}
-	if st.Playing != s.last.Playing {
-		s.props.SetMust(playIface, "PlaybackStatus", playbackStatus(st.Playing))
+	c := s.take(st)
+	if c.status {
+		s.props.SetMust(playIface, "PlaybackStatus", statusOf(st))
 	}
-	if st.Volume != s.last.Volume {
+	if c.volume {
 		s.props.SetMust(playIface, "Volume", float64(st.Volume)/100)
 	}
-	if st.Repeat != s.last.Repeat {
+	if c.loop {
 		s.props.SetMust(playIface, "LoopStatus", loopStatus(st.Repeat))
 	}
-	if st.Shuffle != s.last.Shuffle {
+	if c.shuffle {
 		s.props.SetMust(playIface, "Shuffle", st.Shuffle)
 	}
-	if st.TrackID != s.last.TrackID || st.Title != s.last.Title ||
-		st.Duration != s.last.Duration {
+	if c.metadata {
 		s.props.SetMust(playIface, "Metadata", metadata(st))
+	}
+	if c.seekable {
+		s.props.SetMust(playIface, "CanSeek", !st.Live)
 	}
 	// Position is read on demand by clients, not signalled, so it is set
 	// without emitting. A jump gets an explicit Seeked signal instead.
@@ -215,26 +264,15 @@ func playerMethods(s *Server) []introspect.Method {
 
 type playerHandler struct{ s *Server }
 
-func (h playerHandler) PlayPause() *dbus.Error { return toDBusError(h.s.ctl.PlayPause()) }
+func (h playerHandler) PlayPause() *dbus.Error { return h.s.toggle() }
 func (h playerHandler) Next() *dbus.Error      { return toDBusError(h.s.ctl.Next()) }
 func (h playerHandler) Previous() *dbus.Error  { return toDBusError(h.s.ctl.Prev()) }
 
 // Play and Pause are separate methods in the spec, but the engine only offers a
 // toggle, so they act on the state we last published rather than blindly
 // toggling — a Pause on an already-paused player must not start it.
-func (h playerHandler) Play() *dbus.Error {
-	if h.s.lastState().Playing {
-		return nil
-	}
-	return toDBusError(h.s.ctl.PlayPause())
-}
-
-func (h playerHandler) Pause() *dbus.Error {
-	if !h.s.lastState().Playing {
-		return nil
-	}
-	return toDBusError(h.s.ctl.PlayPause())
-}
+func (h playerHandler) Play() *dbus.Error  { return h.s.toggleTo(true) }
+func (h playerHandler) Pause() *dbus.Error { return h.s.toggleTo(false) }
 
 // Stop has no equivalent: MusicKit has no stop, and pausing is the closest
 // honest thing.
@@ -244,13 +282,20 @@ func (h playerHandler) Stop() *dbus.Error { return h.Pause() }
 // Seek taking an int64 trips vet's io.Seeker check.
 func (h playerHandler) SeekBy(offset int64) *dbus.Error {
 	last := h.s.lastState()
+	if last.Live {
+		return nil
+	}
 	target := last.Position + time.Duration(offset)*time.Microsecond
 	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, last.Duration))))
 }
 
 func (h playerHandler) SetPosition(_ dbus.ObjectPath, position int64) *dbus.Error {
+	last := h.s.lastState()
+	if last.Live {
+		return nil
+	}
 	target := time.Duration(position) * time.Microsecond
-	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, h.s.lastState().Duration))))
+	return toDBusError(h.s.ctl.SeekTo(max(0, min(target, last.Duration))))
 }
 
 func (h playerHandler) OpenUri(string) *dbus.Error {

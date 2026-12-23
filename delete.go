@@ -5,6 +5,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -97,12 +98,19 @@ func (m model) gotDeleted(msg deletedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.note, m.noteAt = "removed: "+d.name, m.t
+	m.readLibraryAgain()
 	// only the library's own lists lose it; the store's still have it
 	for _, sec := range []int{secPlaylists, secAlbums, secSongs, secRecent} {
 		m.lib.lists[sec] = without(m.lib.lists[sec])
 	}
+	// what is being read may still hold it
+	m.lib.turn++
+	m.lib.asked = [secCount]bool{}
 	if d.kind == "song" {
-		m.lib.tracks = without(m.lib.tracks)
+		// an album or playlist of Apple's keeps the song
+		if !strings.HasPrefix(m.lib.opened.ID, "pl.") && strings.Trim(m.lib.opened.ID, "0123456789") != "" {
+			m.lib.tracks = without(m.lib.tracks)
+		}
 	} else if m.lib.level == levelOpen && gone(m.lib.opened) {
 		m.lib.back()
 	}

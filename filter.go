@@ -147,6 +147,9 @@ func (m model) filterCursor() (on bool, x, y int) {
 		return false, 0, 0
 	}
 	lay := m.layout()
+	if m.rightOpen() {
+		lay = lay.forPage()
+	}
 	// past the panel on the left, the border and the space before the prompt
 	x = lay.leftW + 2 + len(filterPrompt) + lipgloss.Width(typedFilter(l.query(), lay.vw))
 	return true, x, lay.queueTop()

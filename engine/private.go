@@ -23,6 +23,8 @@ var forgetful = map[string]any{
 	"autofill.credit_card_enabled":            false,
 	"search.suggest_enabled":                  false,
 	"spellcheck.use_spelling_service":         false,
+	// no offer to translate: the popup covers a music video
+	"translate.enabled": false,
 }
 
 // keepNothing sets the profile up so, before the browser starts. Session files

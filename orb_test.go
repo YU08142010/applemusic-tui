@@ -207,8 +207,8 @@ func TestVizModesCycleThroughEveryShape(t *testing.T) {
 		}
 		seen[name] = true
 	}
-	if len(seen) != 3 {
-		t.Fatalf("got %d modes, want bars, torus and sphere", len(seen))
+	if len(seen) != len(allVizNames) {
+		t.Fatalf("got %d modes, want %d", len(seen), len(allVizNames))
 	}
 }
 

@@ -90,3 +90,12 @@ func TestJumpedTellsSeeksFromPlayback(t *testing.T) {
 		}
 	}
 }
+
+func TestNothingLoadedIsStopped(t *testing.T) {
+	if got := statusOf(State{}); got != "Stopped" {
+		t.Errorf("%q", got)
+	}
+	if !changed(State{TrackID: "1"}, State{}, true).status {
+		t.Error("emptying is not told")
+	}
+}

@@ -19,12 +19,28 @@ type layout struct {
 	qw, qh int // queue panel content size
 	vw, vh int // visualizer panel
 	lh     int // lyrics panel content height
+	qy     int // screen row the queue column, or an opened page, starts on
+
+	// where each panel is, borders included, empty when it is not shown; side
+	// is where an opened album or artist goes
+	queue, lyr, viz, side rect
+	tiled                 bool            // as [ui.layout] says
+	extra                 map[string]rect // the layout's other panels
 }
 
+// hasQueue is whether the queue is on the Player tab.
+func (l layout) hasQueue() bool { return l.queue.w > 0 }
+
 func (m model) layout() layout {
-	l := layout{topH: m.h - 4 - tabBarH}
+	l := layout{topH: m.h - 2 - m.barRows() - tabBarH, qy: tabBarH}
+	if m.tile != nil && !m.lib.open {
+		if t, ok := m.tiled(l.topH); ok {
+			return t
+		}
+	}
 	percent := m.queueWidth
-	if percent == 0 {
+	// [ui.layout] is the Player tab's, and takes queue_width's place there only
+	if percent == 0 || (m.tile != nil && !m.lib.open) {
 		percent = defaultQueueWidth
 	}
 	l.leftW = m.w * percent / 100
@@ -50,6 +66,18 @@ func (m model) layout() layout {
 		l.vh = l.topH
 	}
 	l.lh = max(0, l.topH-l.vh-2)
+	if l.leftW > 0 {
+		l.queue = rect{0, tabBarH, l.leftW, l.topH}
+	}
+	if l.rightW > 0 {
+		l.side = rect{l.leftW, tabBarH, l.rightW, l.topH}
+		if l.vh > 0 {
+			l.viz = rect{l.leftW, tabBarH, l.rightW, l.vh}
+		}
+		if l.lh > 0 {
+			l.lyr = rect{l.leftW, tabBarH + l.vh, l.rightW, l.lh + 2}
+		}
+	}
 	return l
 }
 
@@ -57,15 +85,20 @@ func (m model) layout() layout {
 // screen row the first of them is drawn on. panel() spends one row on the
 // border and one on its title before the body starts.
 func (l layout) queueRows() int { return l.qh - 1 }
-func (l layout) queueTop() int  { return tabBarH + 2 }
+func (l layout) queueTop() int  { return l.qy + 2 }
 
 // progressGeometry returns the column the progress bar starts at within the
 // transport's content, and its width. transportPanel lays the second line out
 // as " ▄▄ " then the play icon then the elapsed time, which is six cells plus
-// the clock before the bar begins.
+// the clock before the bar begins. The large bar's last line has the icon and
+// the clock after the cover, and the bar to itself.
 func (m model) progressGeometry(w int) (x, width int) {
 	times := fmtTime(m.st.Pos) + " "
 	timee := " " + m.endTime()
+	if m.barRows() > 2 {
+		x = m.barLead() + 2 + lipgloss.Width(times)
+		return x, max(10, w-x-lipgloss.Width(timee)-1)
+	}
 	before, bars, after := m.volumeStatus()
 	right := before + bars + after
 	barW := max(10, w-lipgloss.Width(times)-lipgloss.Width(timee)-lipgloss.Width(right)-8)
@@ -85,9 +118,9 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.phase != phaseReady {
 		return m, nil
 	}
-	if m.helpOpen || m.acctOpen {
+	if m.helpOpen || m.acctOpen || m.aboutOpen {
 		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
-			m.helpOpen, m.acctOpen = false, false
+			m.helpOpen, m.acctOpen, m.aboutOpen = false, false, false
 		}
 		return m, nil
 	}
@@ -101,7 +134,7 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
 			return m, nil
 		}
-		if b := dialogButtonAt(msg.X, msg.Y, m.w, m.h, m.confirmDialog(), clearButtons); b >= 0 {
+		if b := dialogButtonAt(msg.X, msg.Y, m.w, m.h, m.confirmDialog(), m.confirmButtons()); b >= 0 {
 			return m.answer(b)
 		}
 		return m, nil
@@ -111,6 +144,21 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.eqListMouse(msg)
+	}
+	if m.layoutPick != nil {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.layoutsMouse(msg)
+	}
+	if m.palette != nil || m.outputs != nil {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		if m.palette != nil {
+			return m.paletteMouse(msg)
+		}
+		return m.outputsMouse(msg)
 	}
 	if m.bioOpen && m.artist != nil {
 		if msg.Action != tea.MouseActionPress {
@@ -173,13 +221,16 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return next, cmd
 		}
 	}
-	inQueue := msg.X < lay.leftW && msg.Y >= lay.queueTop() &&
+	if next, cmd, on := m.panelMouse(msg); on {
+		return next, cmd
+	}
+	inQueue := msg.X >= lay.queue.x && msg.X < lay.queue.x+lay.queue.w && msg.Y >= lay.queueTop() &&
 		msg.Y < lay.queueTop()+lay.queueRows()
-	if m.rightOpen() && msg.X >= lay.leftW && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
+	if m.rightOpen() && lay.side.has(msg.X, msg.Y) {
 		if msg.Action != tea.MouseActionPress {
 			return m, nil
 		}
-		return m.pageMouse(msg, lay)
+		return m.pageMouse(msg, lay.forPage())
 	}
 	if inQueue && msg.Action == tea.MouseActionPress && !m.lib.open {
 		m.pageLeft = true // the pointer on the queue takes the keys back
@@ -263,9 +314,13 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue bool) (tea.Model, tea
 }
 
 // onVolume is whether the pointer is over the volume at the end of the
-// transport's second line.
+// transport's second line, or of the large bar's first.
 func (m model) onVolume(x, y int) bool {
+	row := m.h - 2
+	if m.barRows() > 2 {
+		row = m.h - 1 - m.barRows()
+	}
 	_, bars, after := m.volumeStatus()
 	end := m.w - 1 // inside the border
-	return y == m.h-2 && x < end && x >= end-width("vol "+bars+after)
+	return y == row && x < end && x >= end-width("vol "+bars+after)
 }

@@ -9,6 +9,7 @@ const stateJS = `(async () => {
   const mk = MusicKit.getInstance();
   const err = window.__amtuiErr || '';
   window.__amtuiErr = '';
+  ` + mediaJS + videoBoxJS + `
   const fmt = (x) => {
     const a = (x && x.attributes) || {};
     return {
@@ -19,14 +20,37 @@ const stateJS = `(async () => {
       durMs: a.durationInMillis || 0, rating: a.contentRating || '',
       // Template URL with {w}/{h} placeholders; the Go side picks the size.
       art: (a.artwork && a.artwork.url) || '',
+      kind: isVideo(x) ? 'video' : '',
       next: !!(x && x.__amtuiNext),
       last: !!(x && x.__amtuiLast),
     };
   };
   const q = mk.queue;
+  if (window.__amtuiVideo) {
+    if (document.body) videoBox(mk);
+  } else if (q && q.items) {
+    // Albums and playlists can hold videos: those to come are taken out, one
+    // that starts is passed over.
+    for (let i = q.items.length - 1; i > q.position; i--) {
+      if (isVideo(q.items[i]) && q.remove) q.remove(i);
+    }
+    const on = mk.nowPlayingItem;
+    if (!isVideo(on)) {
+      window.__amtuiSongAt = q.position;
+      window.__amtuiSkipped = null;
+    } else if (window.__amtuiSkipped !== on || Date.now() - window.__amtuiSkippedAt > 1500) {
+      // on the way back it is passed backwards; it is tried again if it stays
+      window.__amtuiSkipped = on;
+      window.__amtuiSkippedAt = Date.now();
+      const back = q.position < window.__amtuiSongAt && q.position > 0;
+      const passed = back ? mk.skipToPreviousItem()
+        : q.position < q.items.length - 1 ? mk.skipToNextItem() : mk.pause();
+      if (passed && passed.catch) passed.catch(() => {});
+    }
+  }
   const mip = (mk.services && mk.services.mediaItemPlayback) || mk._mediaItemPlayback;
   const cp = mip && mip._currentPlayer;
-  const audio = document.querySelector('audio');
+  const audio = media();
   const buffer = cp && cp._buffer;
   const mediaSource = buffer && buffer.mediaSource;
   const hasSourceBuffer = !!(
@@ -82,16 +106,25 @@ const stateJS = `(async () => {
   ` + heldAtJS + `
   const restingAt = window.__amtuiResume && q ? heldAt(q, window.__amtuiResume) : -1;
   const resting = restingAt >= 0 && q.items[restingAt];
+  // MusicKit counts whole seconds. The element that plays knows the fraction,
+  // on its own timeline, and is believed while the two agree.
+  const sounding = isVideo(mk.nowPlayingItem) ? media()
+    : [...document.querySelectorAll('audio')].find((a) => !a.paused) || document.querySelector('audio');
+  const coarse = mk.currentPlaybackTime || 0;
+  const exact = sounding ? sounding.currentTime - ((buffer && buffer.currentTimestampOffset) || 0) : NaN;
+  const fine = Math.abs(exact - coarse) < 1.5;
   const state = {
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
     authed: mk.isAuthorized === true,
     playing: window.__amtuiSeekSilent ? !!window.__amtuiSeekResume : mk.playbackState === 2,
+    over: mk.playbackState === 10,
     initializing,
     engineReady,
     hiddenStall,
     eq: !!(window.__amtuiEQ && audio && window.__amtuiEQ.graphs.has(audio)),
-    pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
+    pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : fine ? exact : coarse,
+    fine: fine && !leaving && !window.__amtuiSeekRunning,
     dur: leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
     volume: Math.round((mk.volume || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld || !!window.__amtuiShuffleOwed,
@@ -105,7 +138,7 @@ const stateJS = `(async () => {
   if (resting) {
     Object.assign(state, {
       playing: false, initializing: false, engineReady: false, hiddenStall: false,
-      pos: window.__amtuiResume.pos, dur: fmt(resting).durMs / 1000,
+      pos: window.__amtuiResume.pos, fine: true, dur: fmt(resting).durMs / 1000,
       now: fmt(resting), queuePos: restingAt,
     });
   }
@@ -187,9 +220,9 @@ const playerWaitJS = `
 // sync. During the first DRM load, wait for _deferredPlay instead of starting
 // overlapping operations. Never await play/pause promises themselves.
 const playPauseJS = `(() => {
-  ` + trapJS + playerWaitJS + heldAtJS + `
+  ` + trapJS + playerWaitJS + heldAtJS + mediaJS + `
   const mk = MusicKit.getInstance();
-  const el = document.querySelector('audio');
+  const el = media();
   const playing = mk.playbackState === 2 && (!el || !el.paused);
   // During a silent seek the player looks paused to the user.
   if (window.__amtuiSeekSilent) {
@@ -207,7 +240,7 @@ const playPauseJS = `(() => {
         window.__amtuiResume = null;
         trap('resume')(mk.changeToMediaAtIndex(heldAt(mk.queue, held)));
         await waitFor(() => {
-          const audio = document.querySelector('audio');
+          const audio = media();
           return !!audio && !audio.paused && audio.readyState >= 2;
         }, 10000, 'resume');
         if (held.pos > 0) await mk.seekToTime(held.pos);
@@ -221,14 +254,14 @@ const playPauseJS = `(() => {
         else if (mk.pause) trap('pause')(mk.pause());
         else if (el) el.pause();
         await waitFor(() => {
-          const audio = document.querySelector('audio');
+          const audio = media();
           return !audio || audio.paused || mk.playbackState !== 2;
         }, 3000, 'pause');
         return;
       }
 
       const started = () => {
-        const audio = document.querySelector('audio');
+        const audio = media();
         return !!audio && !audio.paused && audio.readyState >= 2;
       };
       // startPlaying may already be completing the cold start.
@@ -268,7 +301,7 @@ func autoplayScript(on bool) string { return fmt.Sprintf(autoplayJS, on) }
 // a seek to anything it no longer holds. Such a seek is made by playing muted,
 // seeking, and pausing again. Calls arriving meanwhile only move the target.
 const seekJS = `(() => {
-  ` + trapJS + playerWaitJS + `
+  ` + trapJS + playerWaitJS + mediaJS + `
   const mk = MusicKit.getInstance();
   if (window.__amtuiResume) { window.__amtuiResume.pos = %[1]f; return true; }
   window.__amtuiSeekTarget = %[1]f;
@@ -379,7 +412,7 @@ const seekJS = `(() => {
   };
   const seek = async () => {
     const started = item();
-    const element = () => document.getElementById('apple-music-player') || document.querySelector('audio');
+    const element = () => (isVideo(mk.nowPlayingItem) && media()) || document.getElementById('apple-music-player') || document.querySelector('audio');
     // Seeking while paused stays unheard and ends paused, whatever the player
     // does on the way.
     let el = element(), wasMuted = false, played = false;
@@ -543,7 +576,7 @@ const repeatJS = `(() => {
 // races, and a jump is dropped once playItemJS has replaced the queue its index
 // refers to. jumpToJS goes on from a script that has set mk, q and the index i.
 const jumpHeadJS = `(() => {
-  ` + trapJS + playerWaitJS + `
+  ` + trapJS + playerWaitJS + mediaJS + `
   const mk = MusicKit.getInstance();
   const q = mk.queue;
 `
@@ -632,6 +665,7 @@ const skipJS = jumpHeadJS + `  const step = %d;
 
 const playItemJS = `(() => {
   const mk = MusicKit.getInstance();
+  ` + mediaJS + `
   const generation = window.__amtuiPlayGeneration =
     (window.__amtuiPlayGeneration | 0) + 1;
   const reportSetQueueError = (e) => {
@@ -668,7 +702,7 @@ const playItemJS = `(() => {
     try {
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const healthy = () => {
-        const audio = document.querySelector('audio');
+        const audio = media();
         return mk.playbackState === 2 || !!(audio && audio.readyState >= 2);
       };
       const configuredDelay = window.__amtuiWatchdogDelay;
@@ -684,7 +718,7 @@ const playItemJS = `(() => {
 
       const mip = (mk.services && mk.services.mediaItemPlayback) || mk._mediaItemPlayback;
       const cp = mip && mip._currentPlayer;
-      const audio = document.querySelector('audio');
+      const audio = media();
       const mediaSource = cp && cp._buffer && cp._buffer.mediaSource;
       const hasSourceBuffer = !!(
         mediaSource &&
@@ -747,7 +781,7 @@ const queueAddJS = `(() => {
   const mk = MusicKit.getInstance();
   const before = new Set((mk.queue && mk.queue.items) || []);
   const generation = window.__amtuiPlayGeneration | 0, deadline = Date.now() + 15000;
-  trap('%[1]s')(mk.%[1]s({ songs: %[2]s }));
+  trap('%[1]s')(mk.%[1]s({ %[4]s: %[2]s }));
   const mark = () => {
     if ((window.__amtuiPlayGeneration | 0) !== generation) return;
     const fresh = ((mk.queue && mk.queue.items) || []).filter((x) => !before.has(x));
@@ -831,10 +865,11 @@ const searchJS = `(async () => {
   const mk = MusicKit.getInstance();
   const sf = mk.storefrontId || 'us';
   const r = await mk.api.music('/v1/catalog/' + sf + '/search',
-    { term: %s, types: 'songs,albums,playlists,artists', limit: 8, with: 'topResults' });
+    { term: %s, types: 'songs,albums,playlists,artists' + (window.__amtuiVideo ? ',music-videos' : ''), limit: 8, with: 'topResults' });
   const data = r.data || {};
   const res = data.results || {};
   const kinds = { songs: 'song', albums: 'album', playlists: 'playlist', artists: 'artist' };
+  if (window.__amtuiVideo) kinds['music-videos'] = 'video';
   const order = ((data.meta || {}).results || {}).order || [];
   const seen = new Set(), out = [];
   for (const group of ['topResults', ...order, ...Object.keys(kinds)]) {

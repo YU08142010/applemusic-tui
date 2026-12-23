@@ -37,3 +37,13 @@ func TestScaleKeepsTheBalance(t *testing.T) {
 		t.Errorf("from silence = %v", got)
 	}
 }
+
+func TestSilenceKeepsTheBalance(t *testing.T) {
+	s := &System{}
+	v := proto.ChannelVolumes{proto.Volume(proto.VolumeNorm), proto.Volume(proto.VolumeNorm / 2)}
+	silent := s.next(v, 0)
+	got := s.next(silent, 100)
+	if got[0] != v[0] || got[1] != v[1] {
+		t.Errorf("%v", got)
+	}
+}

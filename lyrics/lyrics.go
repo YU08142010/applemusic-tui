@@ -14,16 +14,45 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/YU08142010/applemusic-tui/textsafe"
 )
 
 type Line struct {
-	At   time.Duration // -1 in plain (unsynced) lyrics
-	Text string
+	At    time.Duration // -1 in plain (unsynced) lyrics
+	Text  string
+	Key   string // Apple's name for the line, "" elsewhere
+	Trans string // its translation, "" when there is none
 }
 
 type Lyrics struct {
 	Synced bool
 	Lines  []Line
+	Words  [][]Word // of each line, where Apple times them; nil elsewhere
+}
+
+// Word is a part of a line that is sung at once: a word or a syllable.
+type Word struct {
+	At   time.Duration
+	Till int // the bytes of the line's text sung once this word has begun
+}
+
+// HasWords is whether line i is timed word by word.
+func (l Lyrics) HasWords(i int) bool { return i >= 0 && i < len(l.Words) && len(l.Words[i]) > 0 }
+
+// Sung is how many bytes of line i have been sung at pos, in the order written.
+func (l Lyrics) Sung(i int, pos time.Duration) int {
+	till := 0
+	if l.HasWords(i) {
+		for _, w := range l.Words[i] {
+			// a word begun after one that has not, as under a backing
+			// vocal written first, still counts
+			if w.At <= pos {
+				till = max(till, w.Till)
+			}
+		}
+	}
+	return till
 }
 
 var client = &http.Client{Timeout: 8 * time.Second}
@@ -111,7 +140,7 @@ func ParseLRC(src string) Lyrics {
 			frac, _ := strconv.ParseFloat("0."+m[3], 64)
 			at += time.Duration(frac * float64(time.Second))
 		}
-		lines = append(lines, Line{At: at, Text: strings.TrimSpace(m[4])})
+		lines = append(lines, Line{At: at, Text: textsafe.Line(strings.TrimSpace(m[4]))})
 	}
 	sort.Slice(lines, func(i, j int) bool { return lines[i].At < lines[j].At })
 	return Lyrics{Synced: len(lines) > 0, Lines: lines}
@@ -120,7 +149,7 @@ func ParseLRC(src string) Lyrics {
 func plain(src string) Lyrics {
 	var lines []Line
 	for _, l := range strings.Split(src, "\n") {
-		lines = append(lines, Line{At: -1, Text: strings.TrimSpace(l)})
+		lines = append(lines, Line{At: -1, Text: textsafe.Line(strings.TrimSpace(l))})
 	}
 	return Lyrics{Lines: lines}
 }

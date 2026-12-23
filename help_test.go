@@ -19,7 +19,7 @@ func TestHelpOverlayFitsTheSmallestTerminal(t *testing.T) {
 	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
 	lipgloss.SetColorProfile(termenv.Ascii)
 
-	m := model{w: minCols, h: minRows}
+	m := model{w: minCols, h: minRows, keys: allBound()}
 	lines := strings.Split(m.helpView(), "\n")
 	if len(lines) > minRows {
 		t.Errorf("help is %d rows in a %d-row terminal — it would scroll away",
@@ -39,7 +39,7 @@ func TestHelpShowsEveryEntryWhole(t *testing.T) {
 	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
 	lipgloss.SetColorProfile(termenv.Ascii)
 
-	out := model{w: minCols, h: minRows}.helpView()
+	out := model{w: minCols, h: minRows, keys: allBound()}.helpView()
 	for _, section := range helpSections {
 		if !strings.Contains(out, section.title) {
 			t.Errorf("section %q missing from the overlay", section.title)

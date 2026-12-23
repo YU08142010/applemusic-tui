@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/YU08142010/applemusic-tui/textsafe"
 )
 
 // apiJS wraps a script that talks to Apple's API. ask reads and send writes;
@@ -102,12 +105,12 @@ func (e *Engine) api(out any, body string, args ...any) error {
 		return err
 	}
 	if res.Err != "" {
-		return errors.New(res.Err)
+		return errors.New(textsafe.Line(res.Err))
 	}
 	if out == nil {
 		return nil
 	}
-	return json.Unmarshal(res.Value, out)
+	return decode(res.Value, out)
 }
 
 // SongStatus is how the account holds a song.
@@ -259,6 +262,7 @@ var storeSections = map[string]string{
       const recent = await half('Recent', '/v1/me/recent/radio-stations', { limit: 10 });
       live.forEach((x) => take(x, 'Live'));
       recent.forEach((x) => take(x, 'Recent'));`,
+	"added": `for (const x of (await ask('/v1/me/library/recently-added', { limit: 25 })).data || []) take(x, '');`,
 	"charts": `const b = await ask('/v1/catalog/' + sf + '/charts', { types: 'songs,albums,playlists', limit: 50 });
       for (const [type, group] of [['songs', 'Songs'], ['albums', 'Albums'], ['playlists', 'Playlists']]) {
         for (const x of ((((b.results || {})[type] || [])[0]) || {}).data || []) take(x, group);
@@ -269,7 +273,11 @@ func storeJS(body string) string {
 	return fmt.Sprintf(apiJS, `const items = [];
     let failed;
     const take = (x, group) => {
-      const kind = String(x.type).replace('library-', '').replace(/s$/, '');
+      let kind = String(x.type).replace('library-', '').replace(/s$/, '');
+      if (kind === 'music-video') {
+        if (!window.__amtuiVideo) return;
+        kind = 'video';
+      }
       const a = x.attributes;
       if (!a || (kind === 'song' && !a.playParams)) return;
       items.push({
@@ -282,4 +290,41 @@ func storeJS(body string) string {
     `+body+`
     if (failed && !items.length) throw failed;
     return items;`)
+}
+
+// CreatePlaylistOf makes a playlist of these songs, in order.
+func (e *Engine) CreatePlaylistOf(name string, songs []string) error {
+	return e.api(nil, `await send('POST', '/v1/me/library/playlists', null,
+        { attributes: { name: %s }, relationships: { tracks: { data: %s.map(ref) } } });`, name, songs)
+}
+
+// ShareURL is the Apple Music web address of a song, video, album, playlist,
+// artist or station, also of the library's copy of one.
+func (e *Engine) ShareURL(kind, id string) (string, error) {
+	types := map[string]string{"song": "songs", "video": "music-videos", "album": "albums",
+		"playlist": "playlists", "artist": "artists", "station": "stations"}
+	of := types[kind]
+	if of == "" {
+		return "", errors.New("no link for this")
+	}
+	var url string
+	err := e.api(&url, `const type = %s, id = %s;
+      let b;
+      if (/^[ilpr]\./.test(id)) {
+        const mine = await ask('/v1/me/library/' + type + '/' + id, { include: 'catalog' });
+        const c = ((((mine.data || [])[0] || {}).relationships || {}).catalog || {}).data || [];
+        if (!c.length) return '';
+        b = c[0].attributes ? { data: c } : await ask('/v1/catalog/' + sf + '/' + type + '/' + c[0].id);
+      } else {
+        b = await ask('/v1/catalog/' + sf + '/' + type + '/' + id);
+      }
+      return (((b.data || [])[0] || {}).attributes || {}).url || '';`, of, id)
+	if err != nil {
+		return "", err
+	}
+	// it goes to a clipboard and a browser: an address of Apple's and no other
+	if !strings.HasPrefix(url, "https://music.apple.com/") || strings.ContainsFunc(url, unicode.IsControl) {
+		return "", errors.New("not on Apple Music, so it has no link")
+	}
+	return url, nil
 }

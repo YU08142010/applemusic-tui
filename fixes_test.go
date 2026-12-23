@@ -34,6 +34,7 @@ func TestALateSearchDoesNotReplaceNewerResults(t *testing.T) {
 	m = next.(model)
 	old := m.sSeq
 	m.sQuery = "songs"
+	m, _ = m.typed()
 	next, _ = m.updateSearch(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
 

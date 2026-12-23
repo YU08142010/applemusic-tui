@@ -13,8 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"time"
-
-	"github.com/chromedp/chromedp"
 )
 
 var hyprctlRun = func(ctx context.Context, args ...string) error {
@@ -129,16 +127,18 @@ func (h hyprlandWindowController) ensurePlayable(ctx context.Context) error {
 func defaultWindowController() windowController { return cdpWindowController{} }
 
 func browserPID(ctx context.Context) int {
-	if c := chromedp.FromContext(ctx); c != nil && c.Browser != nil {
-		if p := c.Browser.Process(); p != nil {
-			return p.Pid
-		}
+	if p := browserOf(ctx); p != nil {
+		return p.pid()
 	}
 	return 0
 }
 
+func onHyprland() bool {
+	return os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != "" && hyprctlAvailable()
+}
+
 func newWindowController(pid int) windowController {
-	if pid > 0 && os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != "" && hyprctlAvailable() {
+	if pid > 0 && onHyprland() {
 		return hyprlandWindowController{pid: pid}
 	}
 	return defaultWindowController()

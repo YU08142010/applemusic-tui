@@ -41,6 +41,11 @@ const searchRow = 1
 
 // searchCursor is where the next character typed into the search box will go.
 func (m model) searchCursor() (on bool, x, y int) {
+	if m.palette != nil && !m.tooSmall() {
+		x, y = dialogOrigin(m.w, m.h, m.paletteBox())
+		// the border and the " : " before the query, below the heading
+		return true, x + 4 + lipgloss.Width(m.paletteTyped()), y + 2
+	}
 	if !m.searchOpen || !m.sInput || m.phase != phaseReady || m.tooSmall() ||
 		m.helpOpen || m.acctOpen || m.quitOpen || m.configDialogOpen() {
 		return false, 0, 0

@@ -94,6 +94,8 @@ func (m model) artistEnter() (tea.Model, tea.Cmd) {
 		return m, nil
 	case t.Kind == "album":
 		return m.openPage(t)
+	case t.Kind == videoKind:
+		return m.playVideo(t)
 	}
 	songs := make([]libEntry, len(m.artist.page.TopSongs))
 	for i, s := range m.artist.page.TopSongs {

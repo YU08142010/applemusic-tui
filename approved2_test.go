@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/YU08142010/applemusic-tui/engine"
 )
 
@@ -55,7 +53,7 @@ func TestGoIsPartOfTheSongMenu(t *testing.T) {
 	}
 	for _, s := range helpSections {
 		for _, e := range s.entries {
-			if e.keys == "g" {
+			if e.keys == "g" && e.action != "player / library" {
 				t.Error("help still lists g")
 			}
 		}
@@ -121,55 +119,6 @@ func TestArtistPageHasSinglesUnderAlbums(t *testing.T) {
 	m = feed(m, artistAlbumsMsg{from: m.artist, albums: []engine.Track{one("a2", "album", "More")}})
 	if got, ok := m.artist.chosen(); !ok || got.ID != "g1" {
 		t.Fatalf("cursor moved to %+v", got)
-	}
-}
-
-func TestSearchSuggestionsWhileTyping(t *testing.T) {
-	m := featModel(t)
-	m.searchOpen, m.sInput = true, true
-	m, cmd := keys(t, m, "h", "o", "t")
-	if cmd == nil || m.sQuery != "hot" {
-		t.Fatalf("no wait started: %q", m.sQuery)
-	}
-	// stale waits and replies are dropped
-	if _, c := m.Update(sugTickMsg{"ho"}); c != nil {
-		t.Error("asked for what is no longer typed")
-	}
-	if _, c := m.Update(sugTickMsg{"hot"}); c == nil {
-		t.Error("did not ask")
-	}
-	m = feed(m, sugMsg{q: "ho", terms: []string{"house"}})
-	if len(m.suggestions()) != 0 {
-		t.Fatal("a stale reply was shown")
-	}
-	m = feed(m, sugMsg{q: "hot", terms: []string{"hotline bling", "hotel california"}})
-	has(t, m, "hotline bling", "hotel california")
-	down := func() { m, _ = keys(t, m, "down") }
-	down()
-	down()
-	if !m.sInput || m.sSug != 1 {
-		t.Fatalf("second suggestion: input %v %d", m.sInput, m.sSug)
-	}
-	got, cmd := keys(t, m, "enter")
-	if got.sQuery != "hotel california" || !got.sBusy || cmd == nil || len(got.suggestions()) != 0 {
-		t.Fatalf("%q busy %v", got.sQuery, got.sBusy)
-	}
-	x, y := find(t, m, "hotline bling")
-	next, cmd := m.updateMouse(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if got := next.(model); got.sQuery != "hotline bling" || cmd == nil {
-		t.Fatalf("click: %q", got.sQuery)
-	}
-	// below the suggestions, a click still lands on its result
-	m.sRes = []engine.Track{{ID: "a9", Kind: "artist", Title: "Hothouse"}}
-	x, y = find(t, m, "Hothouse")
-	next, _ = m.updateMouse(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if got := next.(model); got.artist == nil || got.artist.id != "a9" {
-		t.Fatal("result click is off")
-	}
-	// past the last suggestion are the results
-	down()
-	if m.sInput || m.sSel != 0 {
-		t.Fatalf("results: %v %d", m.sInput, m.sSel)
 	}
 }
 

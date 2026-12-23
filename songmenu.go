@@ -53,15 +53,18 @@ type popupMenu struct {
 	list     *engine.ListStatus // of an album or playlist
 	lists    []engine.Track     // the playlists, nil until read
 	name     string
+	songs    []string         // the queue a new playlist is to hold, nil for song
 	info     *engine.SongInfo // nil until read
+	want     int              // a row chosen by name, to be taken once it is there
 }
 
 type (
 	songStatusMsg struct {
-		id     string
-		status engine.SongStatus
-		own    bool // of the playlist it was chosen in
-		err    error
+		id       string
+		playlist string // the one it was chosen in
+		status   engine.SongStatus
+		own      bool // of the playlist it was chosen in
+		err      error
 	}
 	listStatusMsg struct {
 		id     string
@@ -88,13 +91,16 @@ func (m model) selected() (t engine.Track, playlist string) {
 			return t, ""
 		}
 		switch t = list[m.sSel]; t.Kind {
-		case "song", "album", "playlist":
+		case "song", "album", "playlist", videoKind:
 			return t, ""
 		}
 		return engine.Track{}, ""
 	}
 	var l *libraryView
 	switch {
+	case m.focus == focusPanel:
+		t, _ := m.panelTrack()
+		return t, ""
 	case m.focus != focusQueue:
 	case m.pageHasKeys() && m.page.open:
 		l = &m.page
@@ -123,16 +129,24 @@ func (m model) selected() (t engine.Track, playlist string) {
 		t = l.opened.Track // on Play and Shuffle
 	}
 	switch t.Kind {
-	case "song", "album", "playlist":
+	case "song", "album", "playlist", videoKind:
 		return t, playlist
+	}
+	if i >= 0 && i < len(list) { // a row the menu has nothing for
+		return engine.Track{}, ""
 	}
 	return m.st.Now, ""
 }
 
 func (m model) openSongMenu() (model, tea.Cmd) {
 	song, playlist := m.selected()
+	return m.openSongMenuFor(song, playlist)
+}
+
+// openSongMenuFor opens the menu of that song, album or playlist.
+func (m model) openSongMenuFor(song engine.Track, playlist string) (model, tea.Cmd) {
 	// a live station is no song to add, mark or make a station of
-	if song.ID == "" || song.Kind == "station" || (m.st.Live && song.ID == m.st.Now.ID) {
+	if song.ID == "" || song.Kind == "station" || song.Kind == videoKind || (m.st.Live && song.ID == m.st.Now.ID) {
 		return m, nil
 	}
 	m.menu = &popupMenu{kind: menuSong, song: song, playlist: playlist}
@@ -151,7 +165,7 @@ func (m model) openSongMenu() (model, tea.Cmd) {
 			p, err = eng.ListStatus("playlist", playlist)
 			own = p.Own
 		}
-		return songStatusMsg{id: song.ID, status: s, own: own, err: err}
+		return songStatusMsg{id: song.ID, playlist: playlist, status: s, own: own, err: err}
 	}
 }
 
@@ -223,7 +237,7 @@ func (m *model) openSleepMenu() { m.menu = &popupMenu{kind: menuSleep} }
 
 func (m *model) gotSongStatus(msg songStatusMsg) {
 	// after a choice has been made, what was true before it is of no use
-	if m.menu == nil || m.menu.song.ID != msg.id {
+	if m.menu == nil || m.menu.song.ID != msg.id || m.menu.playlist != msg.playlist {
 		return
 	}
 	if msg.err != nil {
@@ -420,6 +434,7 @@ func (m model) updateMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menu = &p
 		return m, nil
 	}
+	key = m.keys.pressed(key)
 	if p.kind == menuInfo {
 		if key == "enter" || key == "m" {
 			m.menu = nil
@@ -453,9 +468,9 @@ func (m model) act(note string, do func() error) (model, tea.Cmd) {
 	m.menu = nil
 	return m, func() tea.Msg {
 		if err := do(); err != nil {
-			return scrobbleMsg(err.Error())
+			return scrobbleMsg(err.Error()) // a note that ends no loading
 		}
-		return scrobbleMsg(note) // a note that ends no loading
+		return wroteMsg{note}
 	}
 }
 
@@ -523,7 +538,7 @@ func (m model) chooseRow() (tea.Model, tea.Cmd) {
 				if err := eng.SetFavorite(song.ID, on); err != nil {
 					return favoriteFailedMsg{song.ID, on, err}
 				}
-				return nil
+				return wroteMsg{}
 			}
 		case actInfo:
 			m.menu = &popupMenu{kind: menuInfo, song: song}
@@ -578,6 +593,9 @@ func (m model) gotSongLinks(msg songLinksMsg) (model, tea.Cmd) {
 	return m.openPage(msg.links.Album)
 }
 
+// wroteMsg is that the library has been changed.
+type wroteMsg struct{ note string }
+
 type favoriteFailedMsg struct {
 	id  string
 	on  bool
@@ -588,6 +606,10 @@ func (m model) createPlaylist() (tea.Model, tea.Cmd) {
 	name, song, eng := strings.TrimSpace(m.menu.name), m.menu.song.ID, m.eng
 	if name == "" {
 		return m, nil
+	}
+	if songs := m.menu.songs; songs != nil {
+		next, cmd := m.confirmPlaylist(name, songs)
+		return next.(model), cmd
 	}
 	m.note, m.noteAt = "creating "+name+"…", m.t
 	return m.act("created "+name, func() error { return eng.CreatePlaylist(name, song) })

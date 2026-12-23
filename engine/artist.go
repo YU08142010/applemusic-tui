@@ -6,6 +6,8 @@ import (
 	"html"
 	"regexp"
 	"strings"
+
+	"github.com/YU08142010/applemusic-tui/textsafe"
 )
 
 // ArtistPage is what Apple Music says about an artist in its catalog.
@@ -17,6 +19,7 @@ type ArtistPage struct {
 	Albums   []Track // Album holds the release year
 	More     string  // where the next albums are, "" when these are all
 	Singles  []Track // the first of them
+	Videos   []Track // music videos, only when Video is on
 }
 
 const albumOfJS = `(a) => ({
@@ -42,7 +45,7 @@ const artistJS = `(async (id) => {
   const mk = MusicKit.getInstance();
   const artUrl = (x) => (x.attributes.artwork && x.attributes.artwork.url) || '';
   const r = await mk.api.music('/v1/catalog/' + mk.storefrontId + '/artists/' + encodeURIComponent(id),
-    { views: 'top-songs,full-albums,singles', extend: 'artistBio' });
+    { views: 'top-songs,full-albums,singles' + (window.__amtuiVideo ? ',top-music-videos' : ''), extend: 'artistBio' });
   const body = (r && r.data) || {};
   const artist = body.data && body.data[0];
   if (!artist) {
@@ -62,6 +65,10 @@ const artistJS = `(async (id) => {
     albums: (view('full-albums').data || []).map(album),
     next: view('full-albums').next || '',
     singles: (view('singles').data || []).map(album),
+    videos: (window.__amtuiVideo && view('top-music-videos').data || []).map((v) => ({
+      id: String(v.id), kind: 'video', title: v.attributes.name || '', artist: v.attributes.artistName || '',
+      durMs: v.attributes.durationInMillis || 0, art: artUrl(v), rating: v.attributes.contentRating || '',
+    })),
   });
 })(%s)`
 
@@ -73,7 +80,7 @@ var (
 // plainBio drops the markup of a biography and puts it on one line.
 func plainBio(s string) string {
 	s = bioTag.ReplaceAllString(bioBreak.ReplaceAllString(s, " "), "")
-	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
+	return textsafe.Line(strings.Join(strings.Fields(html.UnescapeString(s)), " "))
 }
 
 // ArtistAlbums reads the albums at next, and where the ones after them are.
@@ -98,6 +105,7 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 		Songs   []jsTrack `json:"songs"`
 		Albums  []jsTrack `json:"albums"`
 		Singles []jsTrack `json:"singles"`
+		Videos  []jsTrack `json:"videos"`
 		Next    string    `json:"next"`
 		Err     string    `json:"err"`
 	}
@@ -110,6 +118,7 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 	return ArtistPage{
 		ID: raw.ID, Name: raw.Name, Bio: plainBio(raw.Bio), Art: raw.Art,
 		Singles:  tracks(raw.Singles),
+		Videos:   tracks(raw.Videos),
 		TopSongs: tracks(raw.Songs), Albums: tracks(raw.Albums), More: raw.Next,
 	}, nil
 }

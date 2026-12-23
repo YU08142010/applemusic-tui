@@ -23,7 +23,7 @@ func bioWrapped(bio string, w int) []string {
 
 // moreBio is whether the page has to cut the biography short.
 func (m model) moreBio() bool {
-	return m.artist != nil && len(bioWrapped(m.artist.page.Bio, m.layout().vw)) > artistBioLines
+	return m.artist != nil && len(bioWrapped(m.artist.page.Bio, m.layout().forPage().vw)) > artistBioLines
 }
 
 const bioMaxWidth = 72

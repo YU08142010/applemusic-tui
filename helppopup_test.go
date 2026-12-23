@@ -41,8 +41,8 @@ func TestHelpIsOneBigPopupOfThreeColumns(t *testing.T) {
 			}
 		}
 	}
-	big := len(strings.Split(strings.TrimSpace(model{w: 160, h: 50}.helpView()), "\n"))
-	small := len(strings.Split(strings.TrimSpace(model{w: 70, h: 22}.helpView()), "\n"))
+	big := len(strings.Split(strings.TrimSpace(model{w: 160, h: 50, keys: allBound()}.helpView()), "\n"))
+	small := len(strings.Split(strings.TrimSpace(model{w: 70, h: 22, keys: allBound()}.helpView()), "\n"))
 	if big <= small {
 		t.Errorf("it does not grow: %d and %d rows", small, big)
 	}

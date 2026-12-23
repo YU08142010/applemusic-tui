@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/YU08142010/applemusic-tui/textsafe"
 )
 
 // LibraryItem is one entry of the user's library.
@@ -34,6 +36,9 @@ var librarySections = map[string]string{
 // LibrarySection returns everything under playlists, artists, albums or songs,
 // or Apple's recommendations ("made").
 func (e *Engine) LibrarySection(section string) ([]LibraryItem, error) {
+	if section == "videos" {
+		return e.libraryItems(jsStr("/v1/me/library/music-videos"), "{}", "video")
+	}
 	if section == "made" {
 		return e.readItems(madeJS, "")
 	}
@@ -158,11 +163,12 @@ const libraryPagesJS = `(async () => {
   if (path.startsWith('/v1/catalog/')) {
     data = data.filter((x) => x.type === 'songs' && x.attributes && x.attributes.playParams);
   }
+  if (!window.__amtuiVideo) data = data.filter((x) => !/music-videos/.test(x.type));
   return JSON.stringify({ items: data.map((x) => {
     const a = x.attributes || {};
     const artists = x.relationships && x.relationships.artists;
     return {
-      id: String(x.id),
+      id: String(x.id), kind: /music-videos/.test(x.type) ? 'video' : '',
       title: a.name || '', artist: a.artistName || a.curatorName || '',
       album: a.albumName || '', durMs: a.durationInMillis || 0, rating: a.contentRating || '',
       artists: ((artists && artists.data) || []).map((r) => String(r.id)),
@@ -232,7 +238,7 @@ func (e *Engine) readItems(js, kind string) ([]LibraryItem, error) {
 		} `json:"items"`
 		Err string `json:"err"`
 	}
-	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+	if err := decode([]byte(raw), &res); err != nil {
 		return nil, err
 	}
 	if res.Err != "" {
@@ -240,7 +246,7 @@ func (e *Engine) readItems(js, kind string) ([]LibraryItem, error) {
 	}
 	out := make([]LibraryItem, len(res.Items))
 	for i, it := range res.Items {
-		if kind != "" {
+		if kind != "" && it.Kind != "video" {
 			it.Kind = kind
 		}
 		out[i] = LibraryItem{Track: it.track(), Artists: it.Artists, Disc: it.Disc, Number: it.Number, Year: it.Year, Group: it.Group}
@@ -269,9 +275,9 @@ func (e *Engine) readStore(body string) ([]LibraryItem, error) {
 		return nil, err
 	}
 	if answer.Err != "" {
-		return nil, errors.New(answer.Err)
+		return nil, errors.New(textsafe.Line(answer.Err))
 	}
-	if err := json.Unmarshal(answer.Value, &res); err != nil {
+	if err := decode(answer.Value, &res); err != nil {
 		return nil, err
 	}
 	out := make([]LibraryItem, len(res))
