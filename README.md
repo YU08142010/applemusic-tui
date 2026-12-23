@@ -6,6 +6,10 @@
 
 > **amtui is Linux only.**
 
+![amtui playing an album, choosing an equalizer preset](docs/images/demo.gif)
+
+![An artist page in amtui](docs/images/artist.png)
+
 `amtui` is a terminal Apple Music player — a full TUI client with catalog
 search, a live audio spectrum visualizer and synced lyrics, running on
 **Linux**. It drives the official Apple Music web player inside a
