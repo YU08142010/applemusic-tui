@@ -803,11 +803,17 @@ func TestInstallScriptDownloadsChromeForThisArchitecture(t *testing.T) {
 			stubs := `BUILD_DIR=` + shellQuote(t.TempDir()) + `
 confirm() { return 0; }
 die() { exit 1; }
-apt-get() { :; }
 dpkg() { echo ` + arch + `; }
 curl() { echo "$4"; exit 0; }
 `
-			out, err := exec.Command("sh", "-c", stubs+script[start:end]+"install_chrome_linux").CombinedOutput()
+			// apt-get is a file: dash, Ubuntu's sh, takes no "-" in a function name.
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "apt-get"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", stubs+script[start:end]+"install_chrome_linux")
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
 			want := "https://dl.google.com/linux/direct/google-chrome-stable_current_" + arch + ".deb"
 			if err != nil || strings.TrimSpace(string(out)) != want {
 				t.Errorf("asked for %q (%v), want %s", out, err, want)
