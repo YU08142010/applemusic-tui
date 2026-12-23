@@ -1,6 +1,6 @@
 package main
 
-// The top bar: a Player tab and a search box whose results drop down over the
+// The top bar: the Player and Library tabs and a search box whose results drop down over the
 // player, the way a web site's search field does.
 
 import (
@@ -16,10 +16,11 @@ const tabBarH = 3
 const (
 	tabNone = iota
 	tabPlayer
+	tabLibrary
 	tabSearch
 )
 
-const searchPlaceholder = "/ Search songs, albums, playlists"
+const searchPlaceholder = "/ Artists, Songs, Lyrics, and More"
 
 // tabBox draws one bordered box of the bar, accented while it is selected.
 func (m model) tabBox(body string, selected bool, padding int) string {
@@ -32,17 +33,27 @@ func (m model) tabBox(body string, selected bool, padding int) string {
 	return box(body, width(body), 0, border)
 }
 
-func (m model) playerTab() string {
+func (m model) playerTab() string  { return m.screenTab("Player", !m.lib.open) }
+func (m model) libraryTab() string { return m.screenTab("Library", m.lib.open) }
+
+// screenTab is lit when its screen is shown and the search box is not selected.
+func (m model) screenTab(name string, shown bool) string {
+	lit := shown && !m.searchOpen
 	fg := fgDim
-	if !m.searchOpen {
+	if lit {
 		fg = accentHi
 	}
-	return m.tabBox(colored(fg, !m.searchOpen, "Player"), !m.searchOpen, 2)
+	return m.tabBox(colored(fg, lit, name), lit, 2)
+}
+
+// tabsWidth is where the search box starts.
+func (m model) tabsWidth() int {
+	return lipgloss.Width(m.playerTab()) + lipgloss.Width(m.libraryTab())
 }
 
 // searchWidth is the outer width of the search box, which its dropdown shares.
 func (m model) searchWidth() int {
-	return m.w - lipgloss.Width(m.playerTab())
+	return m.w - m.tabsWidth()
 }
 
 func (m model) searchBox() string {
@@ -62,7 +73,7 @@ func (m model) searchBox() string {
 }
 
 func (m model) tabBar() string {
-	return beside(m.playerTab(), m.searchBox())
+	return beside(beside(m.playerTab(), m.libraryTab()), m.searchBox())
 }
 
 // tabAt is the box of the bar drawn at a screen cell.
@@ -74,20 +85,20 @@ func (m model) tabAt(x, y int) int {
 	switch {
 	case x < player:
 		return tabPlayer
-	case x < player+m.searchWidth():
+	case x < m.tabsWidth():
+		return tabLibrary
+	case x < m.tabsWidth()+m.searchWidth():
 		return tabSearch
 	}
 	return tabNone
 }
 
-// openSearch selects the search box. With nothing typed yet the dropdown opens
-// on recently played, which a library load fills.
+// openSearch selects the search box. With nothing typed yet the dropdown lists
+// what was chosen before.
 func (m model) openSearch() (model, tea.Cmd) {
 	m.searchOpen, m.sInput = true, true
 	if strings.TrimSpace(m.sQuery) == "" {
-		m.sBusy, m.sTab, m.sSel = true, 0, 0
-		cmd := m.libraryCmd()
-		return m, cmd
+		m.history, m.sSel = loadHistory(), 0
 	}
 	return m, nil
 }

@@ -1,6 +1,7 @@
 package main
 
-// The question asked before q closes the player.
+// The questions asked before something is lost: before q closes the player, and
+// before songs chosen to play next are dropped.
 
 import (
 	"strings"
@@ -43,63 +44,76 @@ func (m model) updateQuit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// Rows and columns inside the dialog, counted from its border, for the mouse.
+// Rows and columns inside a dialog, counted from its border, for the mouse.
 const (
-	quitButtonRow = 4
-	quitGap       = 4
-	quitWidth     = 44
+	dialogButtonRow = 4
+	dialogGap       = 4
+	dialogWidth     = 44
 )
 
-// quitButtonX is the column the first button starts at.
-func quitButtonX() int {
-	return 1 + (quitWidth-lipgloss.Width(quitButtons[0])-quitGap-lipgloss.Width(quitButtons[1]))/2
+// dialogButtonX is the column the first button starts at.
+func dialogButtonX(labels [2]string) int {
+	return 1 + (dialogWidth-lipgloss.Width(labels[0])-dialogGap-lipgloss.Width(labels[1]))/2
 }
 
-func (m model) quitDialog() string {
-	center := lipgloss.NewStyle().Width(quitWidth).Align(lipgloss.Center)
+// dialog is a question with two buttons under it, sel the chosen one.
+func dialog(question string, labels [2]string, sel int) string {
+	center := lipgloss.NewStyle().Width(dialogWidth).Align(lipgloss.Center)
 	var buttons [2]string
-	for i, label := range quitButtons {
+	for i, label := range labels {
 		st := lipgloss.NewStyle().Foreground(fgDim).Background(selBg)
-		if i == m.quitSel {
+		if i == sel {
 			st = lipgloss.NewStyle().Foreground(fgBright).Background(accent).Bold(true)
 		}
 		buttons[i] = st.Render(label)
 	}
 	lines := []string{
 		"",
-		center.Bold(true).Foreground(fgBright).Render("Quit amtui?"),
+		center.Bold(true).Foreground(fgBright).Render(question),
 		"",
-		strings.Repeat(" ", quitButtonX()-1) + buttons[0] + strings.Repeat(" ", quitGap) + buttons[1],
+		strings.Repeat(" ", dialogButtonX(labels)-1) + buttons[0] + strings.Repeat(" ", dialogGap) + buttons[1],
 		"",
 	}
 	for i := range lines {
-		lines[i] = pad(lines[i], quitWidth)
+		lines[i] = pad(lines[i], dialogWidth)
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 
-// quitOrigin is the screen cell of the dialog's top left corner.
-func (m model) quitOrigin() (x, y int) {
-	d := m.quitDialog()
-	return (m.w - lipgloss.Width(d)) / 2, (m.h - lipgloss.Height(d)) / 2
+// dialogOrigin is the screen cell of a dialog's top left corner.
+func dialogOrigin(w, h int, box string) (x, y int) {
+	return (w - lipgloss.Width(box)) / 2, (h - lipgloss.Height(box)) / 2
 }
 
-func (m model) clickQuit(x, y int) (tea.Model, tea.Cmd) {
-	left, top := m.quitOrigin()
-	if y != top+quitButtonRow {
-		return m, nil
+// dialogButtonAt is the button under the pointer, -1 for none.
+func dialogButtonAt(x, y, w, h int, box string, labels [2]string) int {
+	left, top := dialogOrigin(w, h, box)
+	if y != top+dialogButtonRow {
+		return -1
 	}
-	at := left + quitButtonX()
-	for i, label := range quitButtons {
-		w := lipgloss.Width(label)
-		if x >= at && x < at+w {
-			if i == quitYes {
-				return m.quit()
-			}
-			m.quitOpen = false
+	at := left + dialogButtonX(labels)
+	for i, label := range labels {
+		width := lipgloss.Width(label)
+		if x >= at && x < at+width {
+			return i
 		}
-		at += w + quitGap
+		at += width + dialogGap
+	}
+	return -1
+}
+
+func (m model) quitDialog() string { return dialog("Quit amtui?", quitButtons, m.quitSel) }
+
+// quitOrigin is the screen cell of the quit dialog's top left corner.
+func (m model) quitOrigin() (x, y int) { return dialogOrigin(m.w, m.h, m.quitDialog()) }
+
+func (m model) clickQuit(x, y int) (tea.Model, tea.Cmd) {
+	switch dialogButtonAt(x, y, m.w, m.h, m.quitDialog(), quitButtons) {
+	case quitYes:
+		return m.quit()
+	case quitNo:
+		m.quitOpen = false
 	}
 	return m, nil
 }

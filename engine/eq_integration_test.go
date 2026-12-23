@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -15,17 +16,18 @@ import (
 // their edge at the time this was written (confirmed via plain curl,
 // independent of this app) while /albums and /search responded normally.
 func TestEQAttachProducesAudio(t *testing.T) {
-	e, err := Connect(false, false, func(s string) { t.Log(s) })
+	e, err := Connect(false, false, "en-US", "", func(s string) { t.Log(s) })
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	defer e.Close()
 
 	res, err := e.Search("Queen Greatest Hits")
-	if err != nil || len(res.Albums) == 0 {
-		t.Fatalf("search: %v (albums=%d)", err, len(res.Albums))
+	at := slices.IndexFunc(res, func(t Track) bool { return t.Kind == "album" })
+	if err != nil || at < 0 {
+		t.Fatalf("search: %v (%d results)", err, len(res))
 	}
-	album := res.Albums[0]
+	album := res[at]
 	if err := e.Play(album.Kind, album.ID); err != nil {
 		t.Fatalf("play: %v", err)
 	}

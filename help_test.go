@@ -61,7 +61,7 @@ func TestTransportHintsAreNeverCutInHalf(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.Ascii)
 
 	for _, w := range []int{minCols - 2, 100, 160} {
-		for _, focus := range []int{focusQueue, focusRecent, focusPlayer} {
+		for _, focus := range []int{focusQueue, focusPlayer} {
 			out := model{w: w + 2, h: minRows, focus: focus}.transportPanel(w)
 			full := strings.TrimSpace(transportHints(focus))
 			switch {

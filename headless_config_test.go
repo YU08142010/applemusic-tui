@@ -11,7 +11,7 @@ func TestConnectPassesTheHeadlessSetting(t *testing.T) {
 	var got []bool
 	old := engineConnect
 	t.Cleanup(func() { engineConnect = old })
-	engineConnect = func(_, headless bool, _ func(string)) (*engine.Engine, error) {
+	engineConnect = func(_, headless bool, _, _ string, _ func(string)) (*engine.Engine, error) {
 		got = append(got, headless)
 		return nil, errors.New("stub")
 	}

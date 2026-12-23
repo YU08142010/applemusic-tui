@@ -144,10 +144,8 @@ func TestNewPlayAttemptRestartsInitializationTimer(t *testing.T) {
 		st:         engine.State{Initializing: true},
 		initStart:  10,
 		initFailed: true,
-		sTab:       1,
-		sRes: engine.SearchResults{
-			Songs: []engine.Track{{ID: "song-1", Kind: "song", Title: "Song"}},
-		},
+		sQuery:     "x",
+		sRes:       []engine.Track{{ID: "song-1", Kind: "song", Title: "Song"}},
 	}
 
 	next, cmd := m.updateSearch(tea.KeyMsg{Type: tea.KeyEnter})
@@ -246,12 +244,10 @@ func TestInitializationWarningDoesNotRefreshNoteTime(t *testing.T) {
 func startPlayAttempt(t *testing.T, st engine.State) model {
 	t.Helper()
 	m := model{
-		phase: phaseReady,
-		st:    st,
-		sTab:  1,
-		sRes: engine.SearchResults{
-			Songs: []engine.Track{{ID: "new", Kind: "song", Title: "New Song"}},
-		},
+		phase:  phaseReady,
+		st:     st,
+		sQuery: "x",
+		sRes:   []engine.Track{{ID: "new", Kind: "song", Title: "New Song"}},
 	}
 
 	next, cmd := m.updateSearch(tea.KeyMsg{Type: tea.KeyEnter})

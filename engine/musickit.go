@@ -19,6 +19,7 @@ const stateJS = `(async () => {
       durMs: a.durationInMillis || 0,
       // Template URL with {w}/{h} placeholders; the Go side picks the size.
       art: (a.artwork && a.artwork.url) || '',
+      next: !!(x && x.__amtuiNext),
     };
   };
   const q = mk.queue;
@@ -636,78 +637,57 @@ const queueJS = `(() => {
   return true;
 })()`
 
-const libraryJS = `(async () => {
+// queueNextJS adds songs after the current one and marks the queue items that
+// appear, so that what the user chose to hear next can be told from the rest. A
+// queue replaced in the meantime has nothing of theirs in it.
+const queueNextJS = `(() => {
+  ` + trapJS + `
   const mk = MusicKit.getInstance();
-  // An account without an active subscription is answered with a 400 that
-  // MusicKit resolves rather than throws — the body carries errors instead of
-  // data. Swallowing that into an empty list is how "no subscription" used to
-  // reach the user as a blank library with nothing to explain it.
-  const problems = [];
-  const get = async (path, params) => {
-    try {
-      const r = await mk.api.music(path, params);
-      const body = (r && r.data) || {};
-      const bad = (body.errors || (r && r.errors) || [])[0];
-      if (bad) {
-        // detail names the missing privilege; messageForDisplay is just
-        // "insufficient privileges", which tells the user nothing.
-        problems.push(bad.detail || bad.messageForDisplay || bad.title || 'request failed');
-        return [];
-      }
-      return body.data || [];
-    } catch (e) {
-      problems.push((e && e.message) || String(e));
-      return [];
-    }
+  const before = new Set((mk.queue && mk.queue.items) || []);
+  const generation = window.__amtuiPlayGeneration | 0, deadline = Date.now() + 15000;
+  trap('playNext')(mk.playNext({ songs: %s }));
+  const mark = () => {
+    if ((window.__amtuiPlayGeneration | 0) !== generation) return;
+    const fresh = ((mk.queue && mk.queue.items) || []).filter((x) => !before.has(x));
+    fresh.forEach((x) => { x.__amtuiNext = true; });
+    if (!fresh.length && Date.now() < deadline) setTimeout(mark, 100);
   };
-  const [albums, playlists, recent] = await Promise.all([
-    get('/v1/me/library/albums', { limit: 100 }),
-    get('/v1/me/library/playlists', { limit: 100 }),
-    get('/v1/me/recent/played', { limit: 10 }), // API max is 10 for this endpoint
-  ]);
-  const item = (kind) => (x) => ({
-    id: String(x.id), kind,
-    title: (x.attributes && x.attributes.name) || '',
-    artist: (x.attributes && (x.attributes.artistName || x.attributes.curatorName)) || '',
-    album: '', durMs: 0,
-    // Template URL with {w}/{h} placeholders; the Go side picks the size.
-    art: (x.attributes && x.attributes.artwork && x.attributes.artwork.url) || '',
-  });
-  const rec = recent.map((x) => {
-    const t = x.type || '';
-    const kind = t.includes('album') ? 'album'
-      : t.includes('playlist') ? 'playlist'
-      : t.includes('song') ? 'song' : '';
-    return item(kind)(x);
-  }).filter((x) => x.kind);
-  return JSON.stringify({
-    songs: [], recent: rec,
-    albums: albums.map(item('album')),
-    playlists: playlists.map(item('playlist')),
-    err: problems[0] || '',
-  });
+  mark();
+  return true;
 })()`
 
+// setShuffleJS also drops a hold that would turn shuffle back on.
+const setShuffleJS = `(() => {
+  window.__amtuiShuffleHeld = 0;
+  MusicKit.getInstance().shuffleMode = %d;
+  return true;
+})()`
+
+// searchJS lists Apple's top results first and then the rest of each kind, in
+// the order Apple ranks the kinds for this term.
 const searchJS = `(async () => {
   const mk = MusicKit.getInstance();
   const sf = mk.storefrontId || 'us';
   const r = await mk.api.music('/v1/catalog/' + sf + '/search',
-    { term: %s, types: 'songs,albums,playlists', limit: 12 });
-  const res = (r.data && r.data.results) || {};
-  const song = (s) => ({
-    id: String(s.id), kind: 'song',
-    title: s.attributes.name, artist: s.attributes.artistName || '',
-    album: s.attributes.albumName || '', durMs: s.attributes.durationInMillis || 0,
-  });
-  const item = (kind) => (x) => ({
-    id: String(x.id), kind, title: x.attributes.name,
-    artist: x.attributes.artistName || x.attributes.curatorName || '',
-    album: '', durMs: 0,
-  });
-  return JSON.stringify({
-    recent: [],
-    songs: ((res.songs || {}).data || []).map(song),
-    albums: ((res.albums || {}).data || []).map(item('album')),
-    playlists: ((res.playlists || {}).data || []).map(item('playlist')),
-  });
+    { term: %s, types: 'songs,albums,playlists,artists', limit: 8, with: 'topResults' });
+  const data = r.data || {};
+  const res = data.results || {};
+  const kinds = { songs: 'song', albums: 'album', playlists: 'playlist', artists: 'artist' };
+  const order = ((data.meta || {}).results || {}).order || [];
+  const seen = new Set(), out = [];
+  for (const group of ['topResults', ...order, ...Object.keys(kinds)]) {
+    for (const x of (res[group] || {}).data || []) {
+      const kind = kinds[x.type];
+      if (!kind || seen.has(kind + x.id)) continue;
+      seen.add(kind + x.id);
+      const a = x.attributes || {};
+      out.push({
+        id: String(x.id), kind, title: a.name || '',
+        artist: a.artistName || a.curatorName || '',
+        album: a.albumName || '', durMs: a.durationInMillis || 0,
+        art: (a.artwork && a.artwork.url) || '',
+      });
+    }
+  }
+  return JSON.stringify(out);
 })()`

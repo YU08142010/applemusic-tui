@@ -33,6 +33,18 @@ pulse = true   # accent brightness pulses with the bass
 # api_key    = ""
 # api_secret = ""
 
+[apple]
+# Whose store is used. "auto" is your account's country, and is what you want
+# unless you have a special reason: in any other country's store Apple plays
+# only 90 second previews. To choose one, give its two letters, such as "us".
+country = "auto"
+
+# The language names of songs, artists and albums are asked for in, such as
+# "en-US" or "ja". English is recommended: lyrics from LRCLIB are found by
+# English names more often. Apple answers only in the languages your account's
+# store offers.
+language = "en-US"
+
 [browser]
 # Chrome runs with no window at all. A window still opens when you have to sign
 # in. false keeps a normal window and moves it off screen instead.

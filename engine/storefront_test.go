@@ -70,3 +70,36 @@ func TestMatchStorefrontWaitsForTheAccountCountry(t *testing.T) {
 		t.Fatalf("navigated to %q, want the jp store", got)
 	}
 }
+
+// A country chosen in the config wins over the account's, without waiting to
+// learn the account's.
+func TestMatchStorefrontOpensTheChosenCountry(t *testing.T) {
+	for _, c := range []struct {
+		chosen, account, page, want string
+	}{
+		{"us", "jp", "jp", "https://music.apple.com/us/new"},
+		{"us", "jp", "us", ""},
+		{"gb", "", "us", "https://music.apple.com/gb/new"},
+	} {
+		ctx := testPage(t)
+		eval(t, ctx, fmt.Sprintf(`(() => {
+		  const mk = { isAuthorized: true, storefrontCountryCode: %s, storefrontId: %s };
+		  window.MusicKit = { getInstance: () => mk };
+		})()`, jsStr(c.account), jsStr(c.page)), nil)
+
+		var got string
+		old, oldCountry := navigatePage, country
+		t.Cleanup(func() { navigatePage, country = old, oldCountry })
+		country = c.chosen
+		navigatePage = func(_ context.Context, url string) error {
+			got = url
+			return nil
+		}
+		if err := matchStorefront(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			t.Errorf("chosen %q, account %q, page %q: navigated to %q, want %q", c.chosen, c.account, c.page, got, c.want)
+		}
+	}
+}

@@ -27,29 +27,22 @@ func TestASlashCanBeSearchedFor(t *testing.T) {
 	}
 }
 
-// The library takes longer than a search, so its answer can come last.
-func TestALateLibraryDoesNotReplaceSearchResults(t *testing.T) {
-	m := model{phase: phaseReady, w: 100, h: 30}
-	m, _ = m.openSearch() // asks for the library
-	library := m.sSeq
-	m.sQuery = "song"
+// Searches run side by side, so an earlier one can answer last.
+func TestALateSearchDoesNotReplaceNewerResults(t *testing.T) {
+	m := model{phase: phaseReady, w: 100, h: 30, searchOpen: true, sInput: true, sQuery: "song"}
 	next, _ := m.updateSearch(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
-	search := m.sSeq
-	if search == library {
-		t.Fatal("the two requests cannot be told apart")
-	}
-
-	found := engine.SearchResults{Songs: []engine.Track{{ID: "found"}}}
-	recent := engine.SearchResults{Recent: []engine.Track{{ID: "r", Kind: "album"}}}
-	// the library answers while the search is still out
-	next, _ = m.Update(searchMsg{res: recent, keepInput: true, seq: library})
+	old := m.sSeq
+	m.sQuery = "songs"
+	next, _ = m.updateSearch(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
-	if !m.sBusy || len(m.recent) != 1 {
-		t.Errorf("busy %v, recent %d", m.sBusy, len(m.recent))
+
+	next, _ = m.Update(searchMsg{res: []engine.Track{{ID: "old"}}, seq: old})
+	if m = next.(model); !m.sBusy || len(m.sRes) != 0 {
+		t.Errorf("busy %v, results %v", m.sBusy, m.sRes)
 	}
-	next, _ = m.Update(searchMsg{res: found, seq: search})
-	next, _ = next.(model).Update(searchMsg{res: recent, keepInput: true, seq: library})
+	next, _ = m.Update(searchMsg{res: []engine.Track{{ID: "found"}}, seq: m.sSeq})
+	next, _ = next.(model).Update(searchMsg{res: []engine.Track{{ID: "old"}}, seq: old})
 	m = next.(model)
 	if list := m.curList(); len(list) != 1 || list[0].ID != "found" || m.sInput {
 		t.Errorf("list %v, input %v", list, m.sInput)

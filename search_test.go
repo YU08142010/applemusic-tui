@@ -16,9 +16,9 @@ func searching(w, h, results int) model {
 	for i := range m.st.Queue {
 		m.st.Queue[i].Artist = "日本語のアーティスト名前"
 	}
-	m.searchOpen, m.sTab = true, 1
+	m.searchOpen, m.sQuery = true, "x"
 	for i := range results {
-		m.sRes.Songs = append(m.sRes.Songs, engine.Track{ID: "s", Kind: "song", Title: fmt.Sprintf("Result%02d", i), Artist: "歌手"})
+		m.sRes = append(m.sRes, engine.Track{ID: "s", Kind: "song", Title: fmt.Sprintf("Result%02d", i), Artist: "歌手"})
 	}
 	return m
 }
@@ -44,7 +44,7 @@ func TestSearchDropsDownOverThePlayer(t *testing.T) {
 		if len(rows) != size[1] {
 			t.Fatalf("%v: frame is %d rows", size, len(rows))
 		}
-		for _, want := range []string{"QUEUE", "PLAYLISTS", "Result00"} {
+		for _, want := range []string{"QUEUE", "Song", "Result00"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("%v: %s is not on screen", size, want)
 			}
@@ -104,10 +104,6 @@ func TestClickingInTheDropdown(t *testing.T) {
 	x, y := find(t, m, "Result03")
 	if got := click(m, x, y); got.searchOpen || got.loading != "Result03" {
 		t.Fatalf("clicking a result: open=%t loading=%q", got.searchOpen, got.loading)
-	}
-	x, y = find(t, m, "ALBUMS")
-	if got := click(m, x, y); !got.searchOpen || got.sTab != 2 {
-		t.Fatalf("clicking a category: open=%t tab=%d", got.searchOpen, got.sTab)
 	}
 	if got := click(m, 2, 20); got.searchOpen {
 		t.Fatal("clicking outside did not close the dropdown")

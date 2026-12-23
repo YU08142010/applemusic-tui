@@ -18,6 +18,8 @@ const (
 	kindColor
 	kindBool
 	kindInt
+	kindLanguage
+	kindCountry
 )
 
 // configSetting is one setting amtui reads. def is what a wrong value of a
@@ -35,11 +37,36 @@ var configKeys = map[string]configSetting{
 	"theme.fg_bright": {kind: kindColor}, "theme.fg_dim": {kind: kindColor}, "theme.fg_faint": {kind: kindColor},
 	"theme.border_dim": {kind: kindColor}, "theme.sel_bg": {kind: kindColor},
 	"visualizer.peaks": {kindBool, "true"}, "visualizer.pulse": {kindBool, "true"},
+	"apple.country":     {kindCountry, "auto"},
+	"apple.language":    {kindLanguage, defaultLanguage},
 	"browser.headless":  {kindBool, "true"},
 	"playback.autoplay": {kindBool, "false"},
 	"artwork.enabled":   {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
 	"artwork.min_lyrics_width": {kindInt, "30"},
 	"lastfm.api_key":           {kind: kindString}, "lastfm.api_secret": {kind: kindString},
+}
+
+const defaultLanguage = "en-US"
+
+var languageTag = regexp.MustCompile(`^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})*$`)
+
+// configLanguage is the language Apple Music is asked for names in.
+func configLanguage(cfg map[string]string) string {
+	if v := configString(cfg, "apple.language"); languageTag.MatchString(v) {
+		return v
+	}
+	return defaultLanguage
+}
+
+var countryCode = regexp.MustCompile(`^[a-zA-Z]{2}$`)
+
+// configCountry is the store chosen in place of the account's own, "" for
+// "auto".
+func configCountry(cfg map[string]string) string {
+	if v := configString(cfg, "apple.country"); countryCode.MatchString(v) {
+		return strings.ToLower(v)
+	}
+	return ""
 }
 
 var hexColorValue = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
@@ -111,6 +138,14 @@ func configProblem(key, value string) string {
 	case kindBool:
 		if _, err := strconv.ParseBool(value); err != nil {
 			return "not true or false, using " + setting.def
+		}
+	case kindLanguage:
+		if value != "" && !languageTag.MatchString(value) {
+			return "not a language tag like en-US or ja, using " + setting.def
+		}
+	case kindCountry:
+		if value != "" && value != "auto" && !countryCode.MatchString(value) {
+			return "not auto or a two-letter country like us, using " + setting.def
 		}
 	case kindInt:
 		if _, err := strconv.Atoi(value); err != nil {

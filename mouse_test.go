@@ -197,8 +197,9 @@ func TestLayoutMatchesTheRenderedFrame(t *testing.T) {
 		if len(rows) != m.h {
 			t.Errorf("%dx%d: frame is %d rows", m.w, m.h, len(rows))
 		}
-		// The first queue entry has to be on the row layout says it is.
-		if top := lay.queueTop(); top >= len(rows) || !strings.Contains(rows[top], "Track00") {
+		// The queue starts on the row layout says it does: the rule over the
+		// playing track, and the track under it.
+		if top := lay.queueTop(); top+1 >= len(rows) || !strings.Contains(rows[top], "NOW PLAYING") || !strings.Contains(rows[top+1], "Track00") {
 			t.Errorf("%dx%d: queueTop()=%d does not hold the first track: %q",
 				m.w, m.h, top, rows[min(top, len(rows)-1)])
 		}

@@ -46,7 +46,7 @@ func (m model) searchCursor() (on bool, x, y int) {
 		return false, 0, 0
 	}
 	// the box's border and padding, then the "/ " before the query
-	x = lipgloss.Width(m.playerTab()) + 2 + 2 + lipgloss.Width(m.typedQuery())
+	x = m.tabsWidth() + 2 + 2 + lipgloss.Width(m.typedQuery())
 	return true, x, searchRow
 }
 

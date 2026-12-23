@@ -8,11 +8,13 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YU08142010/applemusic-tui/engine"
 	"github.com/YU08142010/applemusic-tui/lastfm"
@@ -66,10 +68,9 @@ type (
 		err error
 	}
 	searchMsg struct {
-		res       engine.SearchResults
-		err       error
-		keepInput bool // library load keeps the input focused
-		seq       int  // which request this answers
+		res []engine.Track
+		err error
+		seq int // which request this answers
 	}
 	lyricsMsg struct {
 		id string // track the lyrics belong to
@@ -77,10 +78,6 @@ type (
 	}
 	artMsg struct {
 		id  string // track the artwork belongs to
-		img image.Image
-	}
-	tileArtMsg struct {
-		id  string // recently-played entry the cover belongs to
 		img image.Image
 	}
 	accountMsg struct {
@@ -111,13 +108,10 @@ type model struct {
 	noteAt   float64 // m.t when the note was set; expires after 6s
 	eng      *engine.Engine
 	st       engine.State
-	focus    int // 0 queue, 1 recent, 2 player
+	focus    int // focusQueue or focusPlayer
 	selIdx   int
 
-	// recently played, shown as a cover grid under the queue
-	recent    []engine.Track
-	recentSel int
-	tileArt   map[string]image.Image // cover per recent entry, nil once fetched and empty
+	lib libraryView // the Library tab
 
 	themeName string            // active theme, from config.toml
 	cfg       map[string]string // parsed config.toml, read once at startup
@@ -207,15 +201,24 @@ type model struct {
 	quitOpen bool // the "Quit amtui?" dialog
 	quitSel  int
 
+	confirm *clearQuestion // "Clear Playing Next?", while it is asked
+	source  string         // what the queue was made from, "" if not known
+
 	// search overlay
 	searchOpen bool
 	sInput     bool
 	cursor     *cursor // where the terminal's cursor goes, for input methods
 	sQuery     string
-	sTab, sSel int
+	sSel       int
 	sBusy      bool
 	sSeq       int // the newest request for the list
-	sRes       engine.SearchResults
+	sRes       []engine.Track
+	history    []engine.Track // shown while the box is empty
+
+	page     libraryView // an album or playlist chosen from search, on the right
+	pageLeft bool        // the panel keys went back to the left of the page
+
+	artist *artistView // the artist page chosen from search; page opens over it
 }
 
 func (m model) visualizerTitle() string {
@@ -307,6 +310,7 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.mpris, m.eng = nil, nil
 	m.badPolls = 0
 	m.st = engine.State{}
+	m.confirm, m.source = nil, "" // the queue goes with the browser
 	m.phase, m.status = phaseBoot, status
 	return m, m.reconnectCmd(eng)
 }
@@ -329,8 +333,9 @@ var engineConnect = engine.Connect
 func (m model) connectCmd() tea.Cmd {
 	ch, autoplay := m.statusCh, configBool(m.cfg, "playback.autoplay", false)
 	headless := configBool(m.cfg, "browser.headless", true)
+	language, country := configLanguage(m.cfg), configCountry(m.cfg)
 	return func() tea.Msg {
-		eng, err := engineConnect(autoplay, headless, func(s string) { ch <- s })
+		eng, err := engineConnect(autoplay, headless, language, country, func(s string) { ch <- s })
 		if err != nil {
 			return failMsg{err}
 		}
@@ -469,42 +474,6 @@ func fetchArtworkCmd(id, template string) tea.Cmd {
 	}
 }
 
-// tileArtPx is smaller than the lyrics cover: grid tiles are a dozen cells wide,
-// and ten of them download at once.
-const tileArtPx = 256
-
-func fetchTileArtCmd(id, template string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), artworkTimeout)
-		defer cancel()
-		img, err := fetchArtwork(ctx, artworkURL(template, tileArtPx))
-		if err != nil {
-			return tileArtMsg{id: id} // nil image: the tile falls back to a placeholder
-		}
-		return tileArtMsg{id: id, img: img}
-	}
-}
-
-// fetchTileArtCmds fires one fetch per entry that has an artwork template and no
-// cover yet. Bubble Tea runs the batch concurrently.
-func (m model) fetchTileArtCmds() []tea.Cmd {
-	var cmds []tea.Cmd
-	for _, tr := range m.recent {
-		if _, done := m.tileArt[tr.ID]; done {
-			continue
-		}
-		switch {
-		case tr.Art != "":
-			cmds = append(cmds, fetchTileArtCmd(tr.ID, tr.Art))
-		case tr.Kind == "playlist":
-			cmds = append(cmds, func() tea.Msg {
-				return tileArtMsg{id: tr.ID, img: letterCover(tr.Title, tileArtPx)}
-			})
-		}
-	}
-	return cmds
-}
-
 func (m model) Init() tea.Cmd {
 	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh), m.readVolume())
 }
@@ -515,9 +484,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 		if m.gfx != nil {
 			m.gfx.cellW, m.gfx.cellH = cellPixels() // a font change resizes too
-		}
-		if m.focus == focusRecent && !m.recentVisible() {
-			m.focus = focusPlayer // the grid just shrank out of the layout
 		}
 	case tickMsg:
 		var visualizerClose tea.Cmd
@@ -579,9 +545,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, listenStatus(m.statusCh)
 	case readyMsg:
 		m.phase, m.eng = phaseReady, msg.eng
-		cmds := []tea.Cmd{
-			m.fetchState(),
-			m.libraryCmd(), // fills the recently-played grid
+		cmds := []tea.Cmd{m.fetchState()}
+		m.closeRight()
+		if m.lib.open { // a reconnect drops whatever was loading
+			m.lib.asked, m.lib.busy = [secCount]bool{}, false
+			cmds = append(cmds, m.loadLibrary())
 		}
 		// System audio capture outlives the browser, so a reconnect keeps the
 		// visualizer it already has instead of opening a second source.
@@ -771,34 +739,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.failAudioInitialization()
 		}
 	case searchMsg:
-		// Recently played only comes with a library load, and is wanted even
-		// when a newer request has the list by now.
-		var covers tea.Cmd
-		if len(msg.res.Recent) > 0 {
-			m.recent = msg.res.Recent
-			m.recentSel = min(m.recentSel, len(m.recent)-1)
-			covers = tea.Batch(m.fetchTileArtCmds()...)
-		}
 		if msg.seq != m.sSeq {
-			return m, covers
+			return m, nil
 		}
 		m.sBusy = false
 		if msg.err != nil {
 			m.note, m.noteAt = msg.err.Error(), m.t
 		}
-		// Apple grants the library and the listening history as separate
-		// privileges, so one can be refused while the other answers — whatever
-		// did arrive is shown alongside the reason rather than dropped with it.
-		m.sRes, m.sSel, m.sInput = msg.res, 0, msg.keepInput
-		if !msg.keepInput && m.sTab == 0 {
-			m.sTab = 1 // catalog search has no RECENT — land on SONGS
+		m.sRes, m.sSel, m.sInput = msg.res, 0, false
+		return m, nil
+	case pageMsg:
+		m.page.gotTracks(libraryTracksMsg(msg))
+		if msg.id == m.page.opened.ID {
+			return m, m.page.coverCmd()
 		}
-		return m, covers
-	case tileArtMsg:
-		if m.tileArt == nil {
-			m.tileArt = map[string]image.Image{}
+	case artistMsg, artistPhotoMsg:
+		if m.artist != nil {
+			cmd := m.artist.update(msg)
+			return m, cmd
 		}
-		m.tileArt[msg.id] = msg.img // nil is a valid "tried and failed" marker
+	case libraryListMsg:
+		m.libraryList(msg)
+	case libraryTracksMsg:
+		m.lib.gotTracks(msg)
+		if msg.id == m.lib.opened.ID {
+			return m, m.lib.coverCmd()
+		}
+	case listArtMsg:
+		m.lib.gotCover(msg)
+		m.page.gotCover(msg)
 	case accountMsg:
 		m.acctLoading = false
 		if msg.err == nil {
@@ -825,6 +794,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen = false
 			return m, nil
 		}
+		if m.confirm != nil {
+			return m.updateConfirm(msg)
+		}
 		if m.quitOpen {
 			return m.updateQuit(msg)
 		}
@@ -839,36 +811,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// Focus zones, cycled by Tab in visual order down the left column and then to
-// the transport bar.
+// Focus zones, toggled by Tab: the panels of the tab shown, and the transport.
 const (
-	focusQueue = iota
-	focusRecent
+	focusQueue = iota // the queue, or the library's panels
 	focusPlayer
 )
-
-// recentCols is how many cover tiles sit in a grid row. Fixed at two: it keeps
-// the tiles readable at the width the left column actually gets.
-const recentCols = 2
-
-// recentPanelHeight is the on-screen height of the recently-played grid for a
-// given top-area height, or 0 when the terminal is too short to fit both the
-// grid and a usable queue.
-func recentPanelHeight(topH int) int {
-	h := topH * 46 / 100
-	if h > 16 {
-		h = 16 // past this the covers stop growing — width is the binding limit
-	}
-	if h < 9 {
-		return 0 // tiles this short are unreadable — give the queue the space
-	}
-	return h
-}
-
-// recentVisible reports whether the grid is on screen and therefore focusable.
-func (m model) recentVisible() bool {
-	return m.layout().recH > 0
-}
 
 func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.phase != phaseReady {
@@ -878,11 +825,18 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.confirm != nil {
+		return m.updateConfirm(msg)
+	}
 	if m.audioInitializing() {
 		key := msg.String()
 		// Every new track reports initializing while it loads. Only a new queue
 		// still being set up has nothing to skip through yet.
 		if (key == "n" || key == "p") && !m.initPending {
+			key = ""
+		}
+		// Browsing lists needs no audio.
+		if key == "enter" && m.focus == focusQueue && !m.playsOnEnter() {
 			key = ""
 		}
 		switch key {
@@ -934,10 +888,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m.quit()
 	case "tab":
-		m.focus = (m.focus + 1) % 3
-		if m.focus == focusRecent && !m.recentVisible() {
-			m.focus = focusPlayer
-		}
+		m.focus = (m.focus + 1) % 2
 	case " ":
 		m.st.Playing = !m.st.Playing
 		return m, doCmd(eng.PlayPause)
@@ -960,6 +911,10 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.note, m.noteAt = "visualizer · "+vizModeName(m.vizMode), m.t
 	case "Q":
 		m.eqOpen = true
+	case "A":
+		if m.focus == focusQueue {
+			return m.playNextChosen()
+		}
 	case "R": // reload the web player when it wedges
 		m.note, m.noteAt = "reloading engine…", m.t
 		m.lyFor = ""
@@ -967,57 +922,79 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, doCmd(eng.Reload)
 	case "/":
 		return m.openSearch()
+	case "l":
+		m.closeRight()
+		if m.lib.open {
+			m.lib.open = false
+			return m, nil
+		}
+		return m.showLibrary()
+	case "esc":
+		if m.rightOpen() {
+			m.closeTop()
+		} else if m.lib.open {
+			m.lib.back()
+		}
 	case "j", "down":
-		switch m.focus {
-		case focusQueue:
-			m.selIdx = min(m.selIdx+1, max(0, len(m.st.Queue)-1))
-		case focusRecent:
-			m.recentSel = min(m.recentSel+recentCols, max(0, len(m.recent)-1))
-		default:
+		switch {
+		case m.focus == focusPlayer:
 			return m.changeVolume(-5)
+		case m.pageHasKeys():
+			m.moveRight(1)
+		case m.lib.open:
+			m.lib.move(1)
+		default:
+			m.selIdx = min(m.selIdx+1, max(0, len(m.st.Queue)-1))
 		}
 	case "k", "up":
-		switch m.focus {
-		case focusQueue:
-			m.selIdx = max(m.selIdx-1, 0)
-		case focusRecent:
-			m.recentSel = max(m.recentSel-recentCols, 0)
-		default:
+		switch {
+		case m.focus == focusPlayer:
 			return m.changeVolume(5)
+		case m.pageHasKeys():
+			m.moveRight(-1)
+		case m.lib.open:
+			m.lib.move(-1)
+		default:
+			m.selIdx = max(m.selIdx-1, 0)
 		}
 	case "enter":
+		if m.focus == focusQueue && m.pageHasKeys() {
+			return m.rightEnter()
+		}
+		if m.focus == focusQueue && m.lib.open {
+			return m.libraryEnter()
+		}
 		if m.focus == focusQueue && len(m.st.Queue) > 0 {
 			i := m.selIdx
 			m.loading = m.st.Queue[i].Title
 			m.loadSnap, m.loadStart, m.loadHideQueue = snap(m.st), m.t, false
 			return m, doCmd(func() error { return eng.JumpTo(i) })
 		}
-		if m.focus == focusRecent && m.recentSel < len(m.recent) {
-			tr := m.recent[m.recentSel]
-			m.loading, m.loadSnap, m.loadStart = tr.Title, snap(m.st), m.t
-			m.loadHideQueue = true // an album or playlist replaces the whole queue
-			m.beginAudioInitialization()
-			kind, id := tr.Kind, tr.ID
-			return m, doCmd(func() error { return eng.Play(kind, id) })
-		}
 	case "left":
-		if m.focus == focusRecent {
-			m.recentSel = max(m.recentSel-1, 0)
-			return m, nil
-		}
 		if m.focus == focusPlayer {
 			return m.seek(max(m.st.Pos-5*time.Second, 0))
 		}
+		m.chooseButton(false)
 	case "right":
-		if m.focus == focusRecent {
-			m.recentSel = min(m.recentSel+1, max(0, len(m.recent)-1))
-			return m, nil
-		}
 		if m.focus == focusPlayer {
 			return m.seek(min(m.st.Pos+5*time.Second, m.st.Dur))
 		}
+		m.chooseButton(true)
 	}
 	return m, nil
+}
+
+// chooseButton moves between Play and Shuffle when the cursor is on them.
+func (m *model) chooseButton(shuffle bool) {
+	l := &m.lib
+	if m.pageHasKeys() {
+		l = &m.page
+	} else if !m.lib.open {
+		return
+	}
+	if l.hasButtons() && l.cursorAt() < 0 {
+		l.shuf = shuffle
+	}
 }
 
 // pad truncates/pads a styled line to exactly w columns.
@@ -1074,11 +1051,18 @@ func (m model) queuePanel(w, h int) string {
 		empty := lipgloss.NewStyle().Foreground(fgFaint).Render(" queue is empty — press / to search")
 		return pad(empty, w)
 	}
-	start := m.queueStart(rows)
+	lines := m.queueWindow(rows)
 	for r := 0; r < rows; r++ {
-		i := start + r
-		if i >= len(q) {
+		if r >= len(lines) {
 			b.WriteString(pad("", w) + "\n")
+			continue
+		}
+		i := lines[r].i
+		if i < 0 {
+			rule := " " + lines[r].head + " "
+			rule = ansi.Truncate(rule, w, "…")
+			b.WriteString(pad(colored(accentHi, false, rule)+
+				colored(borderDim, false, strings.Repeat("─", max(0, w-width(rule)-1))), w) + "\n")
 			continue
 		}
 		tr := q[i]
@@ -1092,7 +1076,7 @@ func (m model) queuePanel(w, h int) string {
 		dur := colored(fgFaint, false, fmtTime(tr.Duration))
 		gap := w - width(left) - width(dur) - 1
 		line := left + strings.Repeat(" ", max(1, gap)) + dur
-		if m.focus == focusQueue && i == m.selIdx {
+		if m.focus == focusQueue && !m.pageHasKeys() && i == m.selIdx {
 			line = lipgloss.NewStyle().Background(selBg).Render(pad(line, w))
 		}
 		b.WriteString(pad(line, w) + "\n")
@@ -1100,111 +1084,43 @@ func (m model) queuePanel(w, h int) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// queueStart is the first track on screen: the list scrolls with the selection.
-func (m model) queueStart(rows int) int {
-	return max(0, min(m.selIdx-rows/2, len(m.st.Queue)-rows))
+// queueLine is one row of the queue panel: a track, or a rule.
+type queueLine struct {
+	i    int // index in the queue, -1 for a rule
+	head string
 }
 
-// recentTiles sizes the covers of the grid for a panel w wide with rows for its
-// body, and the space between them. ok is false when they would be too small.
-func recentTiles(w, rows int) (artCols, artRows, gap int, ok bool) {
-	// Covers are square in half-block cells: two columns per row. Start from the
-	// height available and shrink if the width is the tighter bound.
-	const minGap = 2
-	artRows = rows - 2 // two text lines under every cover
-	artCols = artRows * 2
-	if maxCols := (w - (recentCols+1)*minGap) / recentCols; artCols > maxCols {
-		artCols = maxCols - maxCols%2
-		artRows = artCols / 2
+// queueLines is the queue with a rule over the playing track, over what was
+// chosen to play next, and over the rest.
+func (m model) queueLines() []queueLine {
+	q, pos := m.st.Queue, m.st.QueuePos
+	rest := "UP NEXT"
+	if m.source != "" {
+		rest = "FROM " + m.source
 	}
-	// The slack spreads into equal margins at both edges and between the tiles,
-	// which centers the row in the panel.
-	gap = (w - recentCols*artCols) / (recentCols + 1)
-	return artCols, artRows, gap, artCols >= 6 && artRows >= 2
-}
-
-// recentTitle counts the grid rows so the scroll position is visible.
-func (m model) recentTitle() string {
-	if len(m.recent) == 0 {
-		return "RECENTLY PLAYED"
-	}
-	rows := (len(m.recent) + recentCols - 1) / recentCols
-	return fmt.Sprintf("RECENTLY PLAYED · %d/%d", m.recentSel/recentCols+1, rows)
-}
-
-// placeholderTile stands in until a cover arrives, or forever when the entry has
-// no artwork at all.
-func placeholderTile(w, h int) []string {
-	out := make([]string, h)
-	for r := range out {
-		out[r] = colored(borderDim, false, strings.Repeat("░", w))
+	var out []queueLine
+	for i, t := range q {
+		switch {
+		case i == pos:
+			out = append(out, queueLine{-1, "NOW PLAYING"})
+		case i > pos && (i == pos+1 || t.Next != q[i-1].Next):
+			head := rest
+			if t.Next {
+				head = "PLAYING NEXT"
+			}
+			out = append(out, queueLine{-1, head})
+		}
+		out = append(out, queueLine{i: i})
 	}
 	return out
 }
 
-// recentPanel draws one row of cover tiles from the recently-played list.
-// Rows scroll with ↑/↓; ←/→ move between the tiles of the current row.
-func (m model) recentPanel(w, h int) string {
-	faint := lipgloss.NewStyle().Foreground(fgFaint)
-	rows := h - 1
-	if len(m.recent) == 0 {
-		return centeredRows(faint.Render(" nothing played yet"), w, rows)
-	}
-	artCols, artRows, gap, ok := recentTiles(w, rows)
-	if !ok {
-		return centeredRows(faint.Render(" pane too narrow for covers"), w, rows)
-	}
-	// Tiles are exactly as wide as their cover, so a caption never sticks out
-	// past the artwork above it.
-	tileW := artCols
-
-	start := m.recentSel / recentCols * recentCols
-	grid := make([]string, artRows+2)
-	for c := 0; c < recentCols; c++ {
-		for r := range grid {
-			grid[r] += strings.Repeat(" ", gap)
-		}
-		i := start + c
-		if i >= len(m.recent) {
-			for r := range grid {
-				grid[r] += strings.Repeat(" ", tileW)
-			}
-			continue
-		}
-		tr := m.recent[i]
-		cover := placeholderTile(artCols, artRows)
-		if img := m.tileArt[tr.ID]; img != nil {
-			cover = m.cover(img, artCols, artRows)
-		}
-		for r := 0; r < artRows; r++ {
-			line := ""
-			if r < len(cover) {
-				line = cover[r]
-			}
-			grid[r] += pad(line, tileW)
-		}
-		ts, as, mark := lipgloss.NewStyle().Foreground(fgDim), faint, " "
-		if m.focus == focusRecent && i == m.recentSel {
-			ts = lipgloss.NewStyle().Foreground(accentHi).Bold(true)
-			as = lipgloss.NewStyle().Foreground(fgDim)
-			mark = "▸"
-		}
-		title := pad(ts.Render(mark+tr.Title), tileW)
-		artist := pad(as.Render(" "+tr.Artist), tileW)
-		if m.focus == focusRecent && i == m.recentSel {
-			sel := lipgloss.NewStyle().Background(selBg)
-			title, artist = sel.Render(title), sel.Render(artist)
-		}
-		grid[artRows] += title
-		grid[artRows+1] += artist
-	}
-	for r := range grid {
-		grid[r] = pad(grid[r], w)
-	}
-	for len(grid) < rows {
-		grid = append(grid, pad("", w))
-	}
-	return strings.Join(grid[:rows], "\n")
+// queueWindow is the rows on screen: the list scrolls with the selection.
+func (m model) queueWindow(rows int) []queueLine {
+	lines := m.queueLines()
+	at := max(0, slices.IndexFunc(lines, func(l queueLine) bool { return l.i == m.selIdx }))
+	start := max(0, min(at-rows/2, len(lines)-rows))
+	return lines[start:min(len(lines), start+rows)]
 }
 
 func liveBarHeights(bands [32]float64, bars, rows int) []float64 {
@@ -1490,8 +1406,15 @@ func (m model) queueTitle() string {
 	for _, tr := range q[m.st.QueuePos+1:] {
 		left += tr.Duration
 	}
-	return fmt.Sprintf("QUEUE · %d/%d · %s left",
-		m.st.QueuePos+1, len(q), fmtLongTime(left))
+	name := "QUEUE"
+	tail := fmt.Sprintf(" · %d/%d · %s left", m.st.QueuePos+1, len(q), fmtLongTime(left))
+	if m.source != "" {
+		// A long name gives way so the figures stay.
+		if room := m.layout().qw - width(" QUEUE · "+tail); room > 1 {
+			name += " · " + ansi.Truncate(m.source, room, "…")
+		}
+	}
+	return name + tail
 }
 
 func (m model) transportPanel(w int) string {
@@ -1508,6 +1431,12 @@ func (m model) transportPanel(w int) string {
 		title, artist = "nothing playing", "press / to find music"
 	}
 	hints := transportHints(m.focus)
+	if m.lib.open && m.focus == focusQueue {
+		hints = libraryHints
+	}
+	if m.pageHasKeys() && m.focus == focusQueue {
+		hints = m.rightHints()
+	}
 	if m.eqOpen {
 		hints = eqHints
 	}
@@ -1606,6 +1535,11 @@ func (m model) View() string {
 		x, y := m.quitOrigin()
 		v = overlayBlock(v, m.quitDialog(), x, y)
 	}
+	if m.confirm != nil && !m.tooSmall() {
+		box := m.confirmDialog()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
+	}
 	if m.configDialogOpen() {
 		x, y := m.configDialogOrigin()
 		v = overlayBlock(v, m.configDialog(), x, y)
@@ -1633,12 +1567,35 @@ func (m model) view() string {
 	}
 	lay := m.layout()
 
-	left := panel(m.queueTitle(), m.queuePanel(lay.qw, lay.qh), lay.qw, lay.qh,
-		m.focus == focusQueue, m.pulsedAccent())
-	if lay.recH > 0 {
-		left = stack(left,
-			panel(m.recentTitle(), m.recentPanel(lay.qw, lay.recH-2), lay.qw, lay.recH-2,
-				m.focus == focusRecent, m.pulsedAccent()))
+	var top string
+	if m.lib.open {
+		top = beside(panel("LIBRARY", m.menuPanel(lay.qw, lay.qh), lay.qw, lay.qh,
+			m.focus == focusQueue && m.lib.level == levelMenu && !m.pageHasKeys(), m.pulsedAccent()), m.listSide(lay))
+	} else {
+		top = beside(panel(m.queueTitle(), m.queuePanel(lay.qw, lay.qh), lay.qw, lay.qh,
+			m.focus == focusQueue && !m.pageHasKeys(), m.pulsedAccent()), m.playerSide(lay))
+	}
+
+	tw := m.w - 2
+	border := borderDim
+	if m.focus == focusPlayer {
+		border = m.pulsedAccent()
+	}
+	transport := box(m.transportPanel(tw), tw, 0, border)
+
+	frame := stack(m.tabBar(), top, transport)
+	if m.searchOpen {
+		if drop := m.searchDropdown(); drop != "" {
+			frame = overlayBlock(frame, drop, m.tabsWidth(), tabBarH)
+		}
+	}
+	return frame
+}
+
+// playerSide is the right of the Player tab: the visualizer over the lyrics.
+func (m model) playerSide(lay layout) string {
+	if m.rightOpen() && !m.eqOpen {
+		return m.pageSide(lay)
 	}
 	var vizTitle, vizBody string
 	if m.eqOpen {
@@ -1654,20 +1611,16 @@ func (m model) view() string {
 	}
 	viz := panel(vizTitle, vizBody, lay.vw, lay.vh-2, false, m.pulsedAccent())
 	lyr := panel("LYRICS", m.lyricsPanel(lay.vw, lay.lh), lay.vw, lay.lh, false, m.pulsedAccent())
-	top := beside(left, stack(viz, lyr))
+	return stack(viz, lyr)
+}
 
-	tw := m.w - 2
-	border := borderDim
-	if m.focus == focusPlayer {
-		border = m.pulsedAccent()
+// listSide is the right of the Library tab.
+func (m model) listSide(lay layout) string {
+	if m.eqOpen || m.rightOpen() {
+		return m.playerSide(lay)
 	}
-	transport := box(m.transportPanel(tw), tw, 0, border)
-
-	frame := stack(m.tabBar(), top, transport)
-	if m.searchOpen {
-		frame = overlayBlock(frame, m.searchDropdown(), lipgloss.Width(m.playerTab()), tabBarH)
-	}
-	return frame
+	return panel(m.listTitle(m.lib), m.listPanel(m.lib, m.focus == focusQueue && m.lib.level != levelMenu, lay.vw, lay.qh), lay.vw, lay.qh,
+		m.focus == focusQueue && m.lib.level != levelMenu, m.pulsedAccent())
 }
 
 // version is stamped at build time with -ldflags "-X main.version=...".

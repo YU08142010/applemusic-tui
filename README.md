@@ -17,8 +17,8 @@ the audio legally, amtui just gives it a terminal face.
 Linux has no Apple Music desktop app, so amtui talks to Apple Music's **web**
 player through MusicKit:
 
-- **The full catalog, in the terminal.** Search songs, albums and playlists
-  straight from MusicKit — no desktop app in the loop.
+- **The full catalog, in the terminal.** Search songs, albums, playlists and
+  artists straight from MusicKit — no desktop app in the loop.
 - **A real spectrum visualizer.** Actual PCM of what amtui is playing through an
   FFT, not a decorative animation.
 - **Synced lyrics** from Apple Music (LRCLIB as a fallback), with the album cover rendered next to them.
@@ -27,12 +27,18 @@ player through MusicKit:
 
 ## Features
 
-- **Full Apple Music catalog** — search songs, albums and playlists, plus your
-  recently played, straight from MusicKit.
-- **Queue** — jump to any track, append to queue, play next.
-- **Recently played** — a cover grid under the queue: your last ten albums,
-  playlists and singles as cover art, arrow keys to pick, `↵` to play. A
-  playlist without artwork gets its initial on a coloured tile.
+- **Full Apple Music catalog** — one search box for artists, songs, albums and
+  playlists, and it finds a song by a line of its lyrics.
+- **Library** — a second tab with your playlists, artists, albums and songs.
+  Artists, albums and songs are sorted by name under A–Z, `#` and 日本語 headers.
+- **Artist pages** — an artist found by search has a page with a photo, a short
+  biography, top songs and albums.
+- **Queue** — says what it was made from, with what is playing, what you chose
+  to play next and the rest kept apart. Jump to any track, append to it, or play
+  a song, album or playlist next. Replacing the queue while songs are waiting to
+  play next asks first.
+- **Albums and playlists** — opened with their cover, `Play` and `Shuffle`, and
+  albums in track order, disc by disc.
 - **Live visualizer** — what is actually playing: the PCM of amtui's own
   browser, without the sound of other applications, through a
   4096-sample Hann-window FFT into 32 bands (denser at low frequencies), 30 fps.
@@ -130,10 +136,13 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | --- | --- |
 | `Space` | Play / pause |
 | `n` / `p` | Next / previous track |
-| `Tab` | Cycle focus: queue → recently played → transport |
-| `j` `k` / `↓` `↑` | Queue: move selection · Recent: move a grid row · Transport: system volume down / up |
-| `Enter` | Play the selected queue track or recently-played cover |
-| `←` / `→` | Recent: previous / next cover · Transport: seek −5 s / +5 s |
+| `l` | Switch between the Player and Library tabs |
+| `Tab` | Switch focus between the panels and the transport |
+| `j` `k` / `↓` `↑` | Panels: move selection · Transport: system volume down / up |
+| `Enter` | Queue: play the selected track · Library: open, or play the list from the selected song |
+| `Esc` | Close what was opened from search · Library: back one level |
+| `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` |
+| `A` | Play the selected song, album or playlist next |
 | `s` | Toggle shuffle |
 | `r` | Cycle repeat mode |
 | `?` | Show every key |
@@ -144,19 +153,30 @@ Run the test suite with `make test`, or `make verify` for the full check.
 
 ### Mouse
 
-Click a queue row or a cover to play it, click the progress bar to seek, and
-scroll the wheel over the queue or the cover grid to move the selection.
+Click a tab to switch to it, a queue row or a library song to play it, an entry
+in the library to open it and its title to go back. On an artist's page, click a
+song or an album to choose it and `‹ back` to close. Click the progress bar to
+seek, and scroll the wheel over a list to move the selection.
 
 ### Search
+
+One list of results, each marked Artist, Song, Album or Playlist. While the box
+is empty it lists what you chose before (kept in `~/.config/amtui/history`).
 
 | Key | Action |
 | --- | --- |
 | typing | Edit the query |
-| `Enter` | In input: search (empty query — your library) · In list: play selection |
-| `Tab` | Next tab: RECENT / SONGS / ALBUMS / PLAYLISTS |
+| `Enter` | In input: search · In list: play the song, or open the album, playlist or artist on the right |
 | `↓` `↑` / `j` `k` | Move through results (`↓` from the input dives into the list) |
 | `a` / `A` | Add to the end of the queue / play next |
 | `Esc` | Close search |
+
+In an opened album or playlist, `Enter` plays it from the selected song and
+`Esc` closes it.
+
+On an artist's page, `↑` `↓` / `j` `k` move from the top songs on to the albums.
+`Enter` on a song plays the top songs from that one, `Enter` on an album opens
+it (`Esc` comes back to the page), and `Esc` closes the page.
 
 ## Visualizer
 
@@ -240,6 +260,24 @@ have to sign in. To use a normal window moved out of sight instead, set
 
 Lyrics come from Apple Music. Only when it has none is the artist and title sent
 to [LRCLIB](https://lrclib.net).
+
+## Country and language
+
+The store used is your account's country. `country` under `[apple]` can choose
+another one by its two letters, but Apple then plays only 90 second previews, so
+leave it at `"auto"` unless you have a special reason.
+
+Names of songs, artists and albums are shown in English. To use another
+language, set it in `~/.config/amtui/config.toml` and restart:
+
+```toml
+[apple]
+country = "auto"
+language = "ja"
+```
+
+English is recommended, since lyrics from LRCLIB are found by English names more
+often. Apple answers only in the languages the store offers.
 
 ## Autoplay
 

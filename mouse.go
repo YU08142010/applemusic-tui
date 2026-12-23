@@ -19,7 +19,6 @@ type layout struct {
 	leftW  int // full width of the queue column, borders included
 	rightW int
 	qw, qh int // queue panel content size
-	recH   int // full height of the recently-played box, 0 when hidden
 	vw, vh int // visualizer panel
 	lh     int // lyrics panel content height
 }
@@ -29,10 +28,7 @@ func (m model) layout() layout {
 	l.leftW = m.w * 42 / 100
 	l.rightW = m.w - l.leftW
 	l.qw = l.leftW - 2
-	if len(m.recent) > 0 {
-		l.recH = recentPanelHeight(l.topH)
-	}
-	l.qh = l.topH - 2 - l.recH
+	l.qh = l.topH - 2
 	l.vh = l.topH * 62 / 100
 	l.vw = l.rightW - 2
 	l.lh = l.topH - l.vh - 2
@@ -44,10 +40,6 @@ func (m model) layout() layout {
 // border and one on its title before the body starts.
 func (l layout) queueRows() int { return l.qh - 1 }
 func (l layout) queueTop() int  { return tabBarH + 2 }
-
-// recentTop is the screen row the cover grid starts on, directly below the
-// queue box.
-func (l layout) recentTop() int { return tabBarH + l.qh + 2 + 2 }
 
 // progressGeometry returns the column the progress bar starts at within the
 // transport's content, and its width. transportPanel lays the second line out
@@ -66,27 +58,6 @@ func (m model) progressGeometry(w int) (x, width int) {
 	return 6 + lipgloss.Width(times), barW
 }
 
-// recentTileAt maps a column in the cover grid to an entry, mirroring the tile
-// sizing in recentPanel. Returns -1 when the click missed a tile, landing in a
-// gap or past the last cover.
-func (m model) recentTileAt(x, panelW int) int {
-	artCols, _, gap, ok := recentTiles(panelW, m.layout().recH-3) // panel body height
-	if !ok {
-		return -1
-	}
-	start := m.recentSel / recentCols * recentCols
-	for c := 0; c < recentCols; c++ {
-		left := gap*(c+1) + artCols*c
-		if x >= left && x < left+artCols {
-			if i := start + c; i < len(m.recent) {
-				return i
-			}
-			return -1
-		}
-	}
-	return -1
-}
-
 func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.configDialogOpen() {
 		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
@@ -95,6 +66,15 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.phase != phaseReady || m.helpOpen || m.acctOpen {
+		return m, nil
+	}
+	if m.confirm != nil {
+		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		if b := dialogButtonAt(msg.X, msg.Y, m.w, m.h, m.confirmDialog(), clearButtons); b >= 0 {
+			return m.answer(b)
+		}
 		return m, nil
 	}
 	if m.quitOpen {
@@ -113,8 +93,12 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.openSearch()
 		case tabPlayer:
-			m.searchOpen = false
+			m.searchOpen, m.lib.open = false, false
+			m.closeRight()
 			return m, nil
+		case tabLibrary:
+			m.closeRight()
+			return m.showLibrary()
 		}
 	}
 	if m.searchOpen {
@@ -123,8 +107,24 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	lay := m.layout()
 	inQueue := msg.X < lay.leftW && msg.Y >= lay.queueTop() &&
 		msg.Y < lay.queueTop()+lay.queueRows()
-	inRecent := lay.recH > 0 && msg.X < lay.leftW &&
-		msg.Y >= lay.recentTop() && msg.Y < tabBarH+lay.topH
+	if m.rightOpen() && !m.eqOpen && msg.X >= lay.leftW && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.pageMouse(msg, lay)
+	}
+	if inQueue && msg.Action == tea.MouseActionPress && !m.lib.open {
+		m.pageLeft = true // the pointer on the queue takes the keys back
+	}
+	if m.lib.open && !m.eqOpen && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.libraryMouse(msg, lay)
+	}
+	if m.lib.open {
+		inQueue = false
+	}
 
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
@@ -135,13 +135,9 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if msg.Button == tea.MouseButtonWheelUp {
 			step = -1
 		}
-		switch {
-		case inQueue:
+		if inQueue {
 			m.focus = focusQueue
 			m.selIdx = max(0, min(m.selIdx+step, len(m.st.Queue)-1))
-		case inRecent:
-			m.focus = focusRecent
-			m.recentSel = max(0, min(m.recentSel+step*recentCols, len(m.recent)-1))
 		}
 		return m, nil
 
@@ -149,20 +145,21 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if msg.Action != tea.MouseActionPress {
 			return m, nil
 		}
-		return m.click(msg, lay, inQueue, inRecent)
+		return m.click(msg, lay, inQueue)
 	}
 	return m, nil
 }
 
-func (m model) click(msg tea.MouseMsg, lay layout, inQueue, inRecent bool) (tea.Model, tea.Cmd) {
+func (m model) click(msg tea.MouseMsg, lay layout, inQueue bool) (tea.Model, tea.Cmd) {
 	eng := m.eng
 	switch {
 	case inQueue && len(m.st.Queue) > 0:
 		rows := lay.queueRows()
-		i := m.queueStart(rows) + msg.Y - lay.queueTop()
-		if i < 0 || i >= len(m.st.Queue) {
+		lines, row := m.queueWindow(rows), msg.Y-lay.queueTop()
+		if row < 0 || row >= len(lines) || lines[row].i < 0 {
 			return m, nil
 		}
+		i := lines[row].i
 		m.focus, m.selIdx = focusQueue, i
 		if m.audioInitializing() {
 			m.note, m.noteAt = audioInitializingText, m.t
@@ -171,23 +168,6 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue, inRecent bool) (tea.
 		m.loading = m.st.Queue[i].Title
 		m.loadSnap, m.loadStart, m.loadHideQueue = snap(m.st), m.t, false
 		return m, doCmd(func() error { return eng.JumpTo(i) })
-
-	case inRecent:
-		i := m.recentTileAt(msg.X-1, lay.qw)
-		if i < 0 {
-			return m, nil
-		}
-		m.focus, m.recentSel = focusRecent, i
-		if m.audioInitializing() {
-			m.note, m.noteAt = audioInitializingText, m.t
-			return m, nil
-		}
-		tr := m.recent[i]
-		m.loading, m.loadSnap, m.loadStart = tr.Title, snap(m.st), m.t
-		m.loadHideQueue = true
-		m.beginAudioInitialization()
-		kind, id := tr.Kind, tr.ID
-		return m, doCmd(func() error { return eng.Play(kind, id) })
 
 	case msg.Y == m.h-2 && m.st.Dur > 0:
 		// The transport's second line. Seeking is the one thing a pointer does

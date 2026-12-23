@@ -7,12 +7,12 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// The Japanese store answers in Japanese ("ボン・ジョヴィ") unless each request
-// asks for English, and lrclib knows the song under its English name.
-func TestEnglishJSAsksAppleForEnglish(t *testing.T) {
+// A store answers in its own language ("ボン・ジョヴィ" in Japan) unless each
+// request asks for another one.
+func TestEveryReadAsksForTheChosenLanguage(t *testing.T) {
 	ctx := testPage(t)
 	eval(t, ctx, `window.seen = []; window.fetch = async (input) => { seen.push(typeof input === 'string' ? input : input.url || input.href); }`, nil)
-	eval(t, ctx, englishJS, nil)
+	eval(t, ctx, languageScript("en-US"), nil)
 	eval(t, ctx, `(() => {
 	  fetch('https://amp-api.music.apple.com/v1/catalog/jp/songs/1');
 	  fetch(new URL('https://api.music.apple.com/v1/me/recent/played?limit=10'));
@@ -37,13 +37,13 @@ func TestEnglishJSAsksAppleForEnglish(t *testing.T) {
 }
 
 // It has to be in place before the page's own scripts, on every load.
-func TestInstallEnglishSurvivesNavigation(t *testing.T) {
+func TestTheLanguageSurvivesNavigation(t *testing.T) {
 	ctx := testPage(t)
-	if err := chromedp.Run(ctx, installEnglish(), chromedp.Navigate("data:text/html,<p>one"), chromedp.Navigate("data:text/html,<p>two")); err != nil {
+	if err := chromedp.Run(ctx, installLanguage("ja"), chromedp.Navigate("data:text/html,<p>one"), chromedp.Navigate("data:text/html,<p>two")); err != nil {
 		t.Fatal(err)
 	}
 	var wrapped bool
-	eval(t, ctx, `String(window.fetch).includes('en-US')`, &wrapped)
+	eval(t, ctx, `String(window.fetch).includes('"ja"')`, &wrapped)
 	if !wrapped {
 		t.Fatal("fetch is not wrapped after navigating")
 	}

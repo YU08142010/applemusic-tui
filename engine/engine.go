@@ -6,7 +6,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +23,7 @@ type Track struct {
 	Kind                     string // song | album | playlist (for playable results)
 	Duration                 time.Duration
 	Art                      string // artwork URL template with {w}/{h} placeholders
+	Next                     bool   // chosen to be played next, in a queue
 }
 
 type State struct {
@@ -39,10 +39,6 @@ type State struct {
 	QueuePos     int
 	EQ           bool   // the Web Audio EQ graph is attached to the current <audio> element
 	Err          string // last swallowed action rejection, read-and-clear
-}
-
-type SearchResults struct {
-	Songs, Albums, Playlists, Recent []Track
 }
 
 type windowController interface {
@@ -143,7 +139,7 @@ var quitBrowser = func(ctx context.Context, cancels []context.CancelFunc) error 
 
 func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, error) {
 	ctx, cancels := launch(dir, mode)
-	if err := chromedp.Run(ctx, installEnglish(), chromedp.Navigate("https://music.apple.com/")); err != nil {
+	if err := chromedp.Run(ctx, installLanguage(language), chromedp.Navigate("https://music.apple.com/")); err != nil {
 		closeAll(cancels)
 		return nil, nil, fmt.Errorf("launching browser: %w (install Google Chrome or set AMTUI_CHROME to the browser binary)", err)
 	}
@@ -362,8 +358,11 @@ func signIn(dir string, mode browserMode, status func(string)) (context.Context,
 
 // Connect launches the browser out of sight and signs in if needed. status
 // receives progress messages. autoplay lets Apple append recommendations to the
-// queue; headless runs the browser without any window.
-func Connect(autoplay, headless bool, status func(string)) (*Engine, error) {
+// queue; headless runs the browser without any window; lang is the language
+// names are asked for in; store is the country whose store is used, "" for the
+// account's own.
+func Connect(autoplay, headless bool, lang, store string, status func(string)) (*Engine, error) {
+	language, country = lang, store
 	dir, err := profileDir()
 	if err != nil {
 		return nil, err
@@ -446,6 +445,7 @@ type jsTrack struct {
 	Kind   string `json:"kind"`
 	DurMs  int    `json:"durMs"`
 	Art    string `json:"art"`
+	Next   bool   `json:"next"`
 }
 
 func (t jsTrack) track() Track {
@@ -453,6 +453,7 @@ func (t jsTrack) track() Track {
 		ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Kind: t.Kind,
 		Duration: time.Duration(t.DurMs) * time.Millisecond,
 		Art:      t.Art,
+		Next:     t.Next,
 	}
 }
 
@@ -548,11 +549,22 @@ func (e *Engine) Play(kind, id string) error {
 	return e.do(fmt.Sprintf(playItemJS, kind, jsStr(id)))
 }
 
-func (e *Engine) QueueNext(kind, id string) error {
-	if !kinds[kind] {
-		return fmt.Errorf("unknown kind %q", kind)
+// QueueSongsNext puts these songs, in this order, after the current one.
+func (e *Engine) QueueSongsNext(ids []string) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
 	}
-	return e.do(fmt.Sprintf(queueJS, "playNext", kind, jsStr(id)))
+	return e.do(fmt.Sprintf(queueNextJS, list))
+}
+
+// SetShuffle turns shuffle on or off.
+func (e *Engine) SetShuffle(on bool) error {
+	mode := 0
+	if on {
+		mode = 1
+	}
+	return e.do(fmt.Sprintf(setShuffleJS, mode))
 }
 
 func (e *Engine) QueueLater(kind, id string) error {
@@ -562,36 +574,14 @@ func (e *Engine) QueueLater(kind, id string) error {
 	return e.do(fmt.Sprintf(queueJS, "playLater", kind, jsStr(id)))
 }
 
-func (e *Engine) results(js string) (SearchResults, error) {
-	var raw struct {
-		Songs     []jsTrack `json:"songs"`
-		Albums    []jsTrack `json:"albums"`
-		Playlists []jsTrack `json:"playlists"`
-		Recent    []jsTrack `json:"recent"`
-		Err       string    `json:"err"` // Apple refused the query and said why
+// Search queries the full Apple Music catalog for songs, albums, playlists and
+// artists, best matches first. A line of lyrics finds its song.
+func (e *Engine) Search(term string) ([]Track, error) {
+	var raw []jsTrack
+	if err := e.evalJSON(fmt.Sprintf(searchJS, jsStr(term)), &raw); err != nil {
+		return nil, err
 	}
-	if err := e.evalJSON(js, &raw); err != nil {
-		return SearchResults{}, err
-	}
-	res := SearchResults{
-		Songs: tracks(raw.Songs), Albums: tracks(raw.Albums),
-		Playlists: tracks(raw.Playlists), Recent: tracks(raw.Recent),
-	}
-	if raw.Err != "" {
-		// Whatever did come back is still worth showing alongside the reason.
-		return res, errors.New(raw.Err)
-	}
-	return res, nil
-}
-
-// Search queries the full Apple Music catalog.
-func (e *Engine) Search(term string) (SearchResults, error) {
-	return e.results(fmt.Sprintf(searchJS, jsStr(term)))
-}
-
-// Library returns the user's own albums and playlists.
-func (e *Engine) Library() (SearchResults, error) {
-	return e.results(libraryJS)
+	return tracks(raw), nil
 }
 
 // Account is who the browser profile is signed in as. Name and Handle are empty

@@ -22,13 +22,14 @@ const shortHints = "? keys "
 // transportHints is the one-line reminder in the corner of the transport bar.
 func transportHints(focus int) string {
 	switch focus {
-	case focusRecent:
-		return "←→ covers · ↑↓ rows · ↵ play · / search · ? keys "
 	case focusPlayer:
 		return "←→ seek · ↑↓ volume · n/p track · v viz · ? keys "
 	}
 	return "↑↓ select · ↵ play · / search · space pause · ? keys "
 }
+
+// libraryHints are for the panels of the Library tab.
+const libraryHints = "↑↓ select · ↵ open · A next · esc back · l player · ? keys "
 
 // fitHints picks the longest form that fits whole in the space left beside the
 // track title. Truncating instead would cut mid-word and, worse, silently.
@@ -62,12 +63,15 @@ var helpSections = []helpSection{
 		{"/", "search"},
 		{"tab", "cycle focus"},
 		{"j k / ↑ ↓", "move selection"},
-		{"↵", "play selection"},
-		{"← →", "prev / next cover"},
+		{"↵", "play / open"},
+		{"A", "play next"},
+		{"← →", "play / shuffle"},
+		{"l", "player / library"},
+		{"esc", "back / close list"},
 	}},
 	{"IN SEARCH", []helpEntry{
-		{"↵", "search / play"},
-		{"tab / esc", "next cat / close"},
+		{"↵", "search / open"},
+		{"esc", "close"},
 		{"a / A", "queue end / next"},
 	}},
 	{"LOOK", []helpEntry{

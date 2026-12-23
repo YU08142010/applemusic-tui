@@ -42,19 +42,16 @@ func TestLayoutFits(t *testing.T) {
 		{live: true, source: "PIPEWIRE"},
 		{},
 	}
-	recents := [][]engine.Track{nil, demoRecent(7)}
 	for _, s := range sizes {
 		for _, searchOpen := range []bool{false, true} {
 			for _, visualizer := range visualizers {
-				for _, recent := range recents {
+				for _, library := range []bool{false, true} {
 					m := model{
 						w: s[0], h: s[1], phase: phaseReady, st: demoState(),
 						t:          1.7,
 						searchOpen: searchOpen,
 						sQuery:     "daft punk",
-						recent:     recent,
-						focus:      focusRecent,
-						recentSel:  3,
+						lib:        libraryView{open: library},
 						vizOpening: visualizer.opening,
 						vizLive:    visualizer.live,
 						vizSource:  visualizer.source,
@@ -69,11 +66,11 @@ func TestLayoutFits(t *testing.T) {
 					}
 					if maxw > s[0] || len(lines) > s[1] {
 						t.Errorf(
-							"term %dx%d search=%v recent=%d visualizer=%q -> render %dx%d overflows",
+							"term %dx%d search=%v library=%v visualizer=%q -> render %dx%d overflows",
 							s[0],
 							s[1],
 							searchOpen,
-							len(recent),
+							library,
 							m.visualizerTitle(),
 							maxw,
 							len(lines),
