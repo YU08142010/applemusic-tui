@@ -26,8 +26,9 @@ player through MusicKit:
 - **A real spectrum visualizer.** Actual PCM of what amtui is playing through an
   FFT, not a decorative animation.
 - **Synced lyrics** from Apple Music (LRCLIB as a fallback), with the album cover rendered next to them.
-- **Your credentials stay out of the terminal.** You sign in inside a real
-  browser window, so 2FA and captcha just work.
+- **Sign in from the terminal.** Email, password and verification code go into
+  Apple's own sign-in form; a browser window takes over when that form asks for
+  anything else.
 
 ## Features
 
@@ -38,6 +39,16 @@ player through MusicKit:
   It also has Apple's Made for You, and `f` filters the list
   shown by title or artist, as it does in an album or playlist opened from search
   or an artist's page.
+- **Recently played, radio and charts** — also in the Library: what you played
+  lately, Apple's live stations and your recent ones, and the top songs, albums
+  and playlists. A song can start a station of music like it.
+- **Song menu** — `m` adds a song to your library or a playlist (a new one too),
+  marks it as a favorite, shown with `★`, or starts its station. It also
+  removes songs from your own playlists, removes songs, albums and followed
+  playlists from the library, and deletes your own playlists, asking first.
+- **Sleep timer and notifications** — `t` pauses after 15 or 30 minutes or at
+  the end of the song. Each new song is announced with `notify-send`, if you
+  have it (`[ui] notify = false` to stop).
 - **Artist pages** — an artist found by search has a page with a photo, a short
   biography, top songs and albums with their covers. `MORE` pops up the whole
   biography.
@@ -77,8 +88,9 @@ player through MusicKit:
   switches it off and on to compare, and a click or the wheel sets a band. The
   volume is pulled down as far as the boosts need, and everything is kept across
   runs.
-- **Safe sign-in** — you log in inside a real browser window; your Apple ID
-  credentials never touch the terminal.
+- **Sign-in** — typed into amtui and passed to Apple's own form in the player's
+  browser, or done by hand in a browser window. amtui keeps the password in
+  memory only while signing in and writes it nowhere.
 
 ## How it works
 
@@ -140,11 +152,29 @@ Run the test suite with `make test`, or `make verify` for the full check.
 
 ## First run
 
-1. Launch `./amtui` — a **visible** browser window opens on music.apple.com.
-2. Sign in with your Apple ID. It is a normal browser, so 2FA and captcha
-   just work.
-3. Done — the window hides and the TUI takes over. The session persists in
-   `~/.config/amtui/chrome`, so next launches go straight to the player.
+1. Launch `./amtui`.
+2. Type your Apple Account email, password and verification code when asked.
+   What you type passes through amtui into Apple's sign-in form, which runs in
+   the player's browser. It is held in memory only and is not written to any
+   file or log.
+3. Done. The session persists in `~/.config/amtui/chrome`, so next launches go
+   straight to the player.
+
+To sign in only in a browser window, set this in the config:
+
+```toml
+[browser]
+terminal_sign_in = false
+```
+
+The player's browser is told to save no passwords and remember no form fields,
+and amtui turns core dumps off. Nothing you type goes anywhere but Apple's form.
+Copies can still be in memory (and so in swap) until they are overwritten, and
+what Apple's own page stores in the browser profile is up to Apple.
+
+`Esc` at any step opens a **visible** browser window to sign in by hand instead,
+so that nothing is typed into the terminal. The window also opens by itself on a
+captcha, a passkey or anything else amtui does not know.
 
 
 ## Keys
@@ -163,6 +193,10 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` |
 | `A` / `a` | Play the selected song, album or playlist next / last |
 | `x` | Queue: remove the selected upcoming song |
+| `Shift` + `↑` / `↓` | Queue: move the selected upcoming song |
+| `m` | Menu for the selected song, album or playlist: library, favorite, playlist, station, delete |
+| `M` | Mute / unmute |
+| `t` | Sleep timer |
 | `g` | Go to the album or artist of the selected or playing song |
 | `u` | Account and sign out |
 | `s` | Toggle shuffle; songs chosen to play next stay next |
@@ -274,8 +308,8 @@ set `mosaic = true` under `[artwork]` in the config.
 
 ## Headless browser
 
-The player's Chrome runs with no window at all. A window still opens when you
-have to sign in. To use a normal window moved out of sight instead, set
+The player's Chrome runs with no window at all. A window opens only when
+signing in from the terminal is not possible. To use a normal window moved out of sight instead, set
 `headless = false` under `[browser]` in the config.
 
 ## Lyrics
@@ -342,7 +376,7 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 
 `config.toml` in the config directory can set the tab shown at start
 (`[ui] start_tab`), stop long names scrolling (`scroll_titles`), quit without
-asking (`confirm_quit`), change how far the arrows seek
+asking (`confirm_quit`), turn off song notifications (`notify`), change how far the arrows seek
 (`[playback] seek_seconds`) and choose the `Auto` equalizer preset for a genre
 (`[equalizer.genres]`). See
 [`docs/config.example.toml`](docs/config.example.toml).

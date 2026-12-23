@@ -151,10 +151,12 @@ func (m model) searchDropdown() string {
 			// one cell is kept for the mark of the chosen row
 			selected := !m.sInput && i == m.sSel
 			title, mark, by, end := m.rowName("search", fmt.Sprint(i, tr.ID), selected,
-				tr.Title, by, tr.Explicit, iw-1-width(kind)-width(dur))
+				tr.Title, by, m.marks(tr.ID, tr.Explicit), iw-1-width(kind)-width(dur))
 			line := faint.Render(kind) + dim.Render(title) + mark + faint.Render(by) + end + faint.Render(dur)
 			if selected {
 				line = lipgloss.NewStyle().Background(selBg).Render(pad(pink.Render(" ")+line, iw))
+			} else {
+				line = " " + line
 			}
 			lines = append(lines, line)
 		}

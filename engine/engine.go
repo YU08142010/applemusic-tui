@@ -36,7 +36,8 @@ type State struct {
 	Pos, Dur     time.Duration
 	Volume       int // 0..100
 	Shuffle      bool
-	Repeat       int // 0 off, 1 one, 2 all
+	Live         bool // a live station: no length, no seeking
+	Repeat       int  // 0 off, 1 one, 2 all
 	Now          Track
 	Queue        []Track
 	QueuePos     int
@@ -94,6 +95,9 @@ func launch(dir string, mode browserMode) (context.Context, []context.CancelFunc
 		chromedp.Flag("disable-backgrounding-occluded-windows", true),
 		chromedp.Flag("disable-renderer-backgrounding", true),
 		chromedp.Flag("disable-ipc-flooding-protection", true),
+		// a crash report holds pieces of memory
+		chromedp.Flag("disable-breakpad", true),
+		chromedp.Flag("disable-crash-reporter", true),
 		chromedp.Flag("disable-features", "IntensiveWakeUpThrottling"),
 	}
 	if p := browserPath(); p != "" {
@@ -141,6 +145,9 @@ var quitBrowser = func(ctx context.Context, cancels []context.CancelFunc) error 
 }
 
 func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, error) {
+	if err := keepNothing(dir); err != nil {
+		return nil, nil, fmt.Errorf("preparing the browser profile: %w", err)
+	}
 	ctx, cancels := launch(dir, mode)
 	if err := chromedp.Run(ctx, installLanguage(language), chromedp.Navigate("https://music.apple.com/")); err != nil {
 		closeAll(cancels)
@@ -297,8 +304,8 @@ const mkAuthorized = mkReady + ` && MusicKit.getInstance().isAuthorized === true
 const mkSignedOut = mkReady + ` && MusicKit.getInstance().isAuthorized !== true`
 
 // signIn opens the player in the wanted mode and, if the session is missing,
-// walks the user through a visible login window first.
-func signIn(dir string, mode browserMode, status func(string)) (context.Context, []context.CancelFunc, error) {
+// signs in: with what ask is given, else in a visible login window.
+func signIn(dir string, mode browserMode, status func(string), ask Asker) (context.Context, []context.CancelFunc, error) {
 	status("launching browser…")
 	ctx, cancels, err := openBrowser(dir, mode)
 	if err != nil {
@@ -313,6 +320,15 @@ func signIn(dir string, mode browserMode, status func(string)) (context.Context,
 	_ = chromedp.Run(ctx, chromedp.Evaluate(mkAuthorized, &authed))
 	if authed {
 		return ctx, cancels, nil
+	}
+	if ask != nil && mode != modeVisible && formSignIn(ctx, ask, status) == nil {
+		if mode == modeParked {
+			return ctx, cancels, nil
+		}
+		// Quit cleanly and open again, so the session is on disk even if amtui
+		// is closed right away.
+		status("login detected — saving the session…")
+		return reopen(dir, mode, ctx, cancels)
 	}
 	closeAll(cancels)
 	status("login required — sign in to Apple Music in the browser window")
@@ -345,10 +361,15 @@ func signIn(dir string, mode browserMode, status func(string)) (context.Context,
 	}
 	// Headless cannot take over a window, so this one has to quit cleanly.
 	status("login detected — restarting without a window…")
-	if err := quitBrowser(vctx, vcancels); err != nil {
+	return reopen(dir, mode, vctx, vcancels)
+}
+
+// reopen quits a freshly signed-in browser and opens the profile again.
+func reopen(dir string, mode browserMode, old context.Context, oldCancels []context.CancelFunc) (context.Context, []context.CancelFunc, error) {
+	if err := quitBrowser(old, oldCancels); err != nil {
 		return nil, nil, fmt.Errorf("closing the login window: %w", err)
 	}
-	ctx, cancels, err = openBrowser(dir, mode)
+	ctx, cancels, err := openBrowser(dir, mode)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -363,8 +384,8 @@ func signIn(dir string, mode browserMode, status func(string)) (context.Context,
 // receives progress messages. autoplay lets Apple append recommendations to the
 // queue; headless runs the browser without any window; lang is the language
 // names are asked for in; store is the country whose store is used, "" for the
-// account's own.
-func Connect(autoplay, headless bool, lang, store string, status func(string)) (*Engine, error) {
+// account's own. ask, if not nil, takes the sign-in from the person.
+func Connect(autoplay, headless bool, lang, store string, status func(string), ask Asker) (*Engine, error) {
 	language, country = lang, store
 	dir, err := profileDir()
 	if err != nil {
@@ -378,7 +399,7 @@ func Connect(autoplay, headless bool, lang, store string, status func(string)) (
 	if os.Getenv("AMTUI_DEBUG") != "" {
 		mode = modeVisible
 	}
-	ctx, cancels, err := signIn(dir, mode, status)
+	ctx, cancels, err := signIn(dir, mode, status, ask)
 	if err != nil {
 		return nil, err
 	}
@@ -487,6 +508,7 @@ func (e *Engine) State() (State, error) {
 		Dur          float64   `json:"dur"`
 		Volume       int       `json:"volume"`
 		Shuffle      bool      `json:"shuffle"`
+		Live         bool      `json:"live"`
 		Repeat       int       `json:"repeat"`
 		Now          *jsTrack  `json:"now"`
 		QueuePos     int       `json:"queuePos"`
@@ -502,7 +524,7 @@ func (e *Engine) State() (State, error) {
 		Initializing: raw.Initializing,
 		Pos:          time.Duration(raw.Pos * float64(time.Second)),
 		Dur:          time.Duration(raw.Dur * float64(time.Second)),
-		Volume:       raw.Volume, Shuffle: raw.Shuffle, Repeat: raw.Repeat,
+		Volume:       raw.Volume, Shuffle: raw.Shuffle, Live: raw.Live, Repeat: raw.Repeat,
 		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err,
 	}
 	if raw.Now != nil {
@@ -544,7 +566,7 @@ func (e *Engine) SetEQ(gains [10]int) error {
 	return e.do(fmt.Sprintf(eqJS, string(b)))
 }
 
-var kinds = map[string]bool{"song": true, "album": true, "playlist": true}
+var kinds = map[string]bool{"song": true, "album": true, "playlist": true, "station": true}
 
 func (e *Engine) Play(kind, id string) error {
 	if !kinds[kind] {

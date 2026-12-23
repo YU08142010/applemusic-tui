@@ -17,7 +17,7 @@ var goChoices = [2]string{"Go to Album", "Go to Artist"}
 
 const (
 	goMenuWidth = 36
-	goMenuRow   = 3 // the first choice, counted from the border
+	goMenuRow   = 4 // the first choice, counted from the border
 )
 
 type goMenu struct {

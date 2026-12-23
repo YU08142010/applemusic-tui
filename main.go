@@ -102,7 +102,10 @@ type model struct {
 	t      float64 // seconds since start, drives animation
 	phase  phase
 	status string
-	note   string
+	// signing in from the terminal: the engine asks, the form answers
+	askCh chan signMsg
+	form  *signForm
+	note  string
 	// what is wrong in config.toml, until the box listing it is closed
 	mistakes []configMistake
 	noteAt   float64 // m.t when the note was set; expires after 6s
@@ -221,6 +224,17 @@ type model struct {
 	source  string         // what the queue was made from, "" if not known
 
 	// search overlay
+	// see songmenu.go, features.go
+	menu      *popupMenu
+	doomed    *deletion       // asked about before it is deleted
+	favs      map[string]bool // songs marked as favorites
+	favAsked  map[string]bool
+	muteFrom  int       // the level M took away
+	sleepAt   time.Time // when the sleep timer pauses
+	sleepSong string    // or the song it pauses at the end of
+	notify    bool
+	notified  string // the song the last notification was for
+
 	searchOpen bool
 	sInput     bool
 	cursor     *cursor // where the terminal's cursor goes, for input methods
@@ -327,7 +341,8 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.badPolls = 0
 	m.st = engine.State{}
 	m.confirm, m.goMenu, m.source = nil, nil, "" // the queue goes with the browser
-	m.bioOpen = false
+	m.menu, m.doomed = nil, nil
+	m.bioOpen, m.form = false, nil
 	m.phase, m.status = phaseBoot, status
 	return m, m.reconnectCmd(eng)
 }
@@ -351,8 +366,17 @@ func (m model) connectCmd() tea.Cmd {
 	ch, autoplay := m.statusCh, configBool(m.cfg, "playback.autoplay", false)
 	headless := configBool(m.cfg, "browser.headless", true)
 	language, country := configLanguage(m.cfg), configCountry(m.cfg)
+	var ask engine.Asker
+	if asks := m.askCh; asks != nil && configBool(m.cfg, "browser.terminal_sign_in", true) {
+		ask = func(p engine.SignInPrompt) ([]byte, bool) {
+			reply := make(chan []byte, 1)
+			asks <- signMsg{p, reply}
+			v := <-reply
+			return v, v != nil
+		}
+	}
 	return func() tea.Msg {
-		eng, err := engineConnect(autoplay, headless, language, country, func(s string) { ch <- s })
+		eng, err := engineConnect(autoplay, headless, language, country, func(s string) { ch <- s }, ask)
 		if err != nil {
 			return failMsg{err}
 		}
@@ -411,6 +435,9 @@ func snap(st engine.State) string {
 
 // seek shows the new position at once and asks the player to go there.
 func (m model) seek(pos time.Duration) (model, tea.Cmd) {
+	if m.st.Live {
+		return m, nil
+	}
 	m.st.Pos = pos
 	m.seeking, m.seekPos, m.seekAt = true, pos, m.t
 	eng := m.eng
@@ -492,7 +519,7 @@ func fetchArtworkCmd(id, template string) tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh), m.readVolume())
+	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh), listenAsk(m.askCh), m.readVolume())
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -506,7 +533,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var visualizerClose tea.Cmd
 		now := time.Time(msg)
 		m.t += 1.0 / 30
-		if m.phase == phaseReady && m.st.Playing && m.st.Pos < m.st.Dur {
+		if m.phase == phaseReady && m.st.Playing && (m.st.Pos < m.st.Dur || m.st.Live) {
 			m.st.Pos += time.Second / 30 // optimistic between polls
 		}
 		if m.loading != "" && m.t-m.loadStart > 12 && !m.audioInitializing() {
@@ -549,7 +576,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.orbKickBase, m.orbKick = bassKick(m.orbKickBase, m.orbKick, bassLevel(m.vizBands))
 		m.orbSpin, m.orbWobble = orbAdvance(m.orbSpin, m.orbWobble, m.orbKick)
 		scrobble := m.advanceScrobble(time.Second / 30)
-		cmds := []tea.Cmd{tick()}
+		cmds := []tea.Cmd{tick(), m.checkSleep(now)}
 		if visualizerClose != nil {
 			cmds = append(cmds, visualizerClose)
 		}
@@ -560,8 +587,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusMsg:
 		m.status = string(msg)
 		return m, listenStatus(m.statusCh)
+	case signMsg:
+		// room for all of it at once, so that no copy is left behind
+		m.form = &signForm{signMsg: msg, value: make([]rune, 0, signMax)}
+		return m, listenAsk(m.askCh)
 	case readyMsg:
-		m.phase, m.eng = phaseReady, msg.eng
+		m.phase, m.eng, m.form = phaseReady, msg.eng, nil
 		cmds := []tea.Cmd{m.fetchState()}
 		m.closeRight()
 		if m.lib.open { // a reconnect drops whatever was loading
@@ -603,7 +634,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vizLive = true
 		m.vizSource = msg.source
 	case failMsg:
-		m.phase, m.status = phaseFail, msg.err.Error()
+		m.phase, m.status, m.form = phaseFail, msg.err.Error(), nil
 	case pollMsg:
 		if m.eng == nil {
 			return m, nil // a reconnect is in flight; readyMsg restarts the loop
@@ -741,6 +772,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		poll := tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pollMsg{} })
+		if msg.err == nil {
+			cmd = tea.Batch(cmd, m.notifyCmd(), m.askFavorites())
+		}
 		return m, tea.Batch(poll, cmd)
 	case genreMsg:
 		return m.takeGenre(msg)
@@ -775,20 +809,36 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pageMsg:
 		m.page.gotTracks(libraryTracksMsg(msg))
 		if msg.id == m.page.opened.ID {
-			return m, m.page.coverCmd()
+			return m, tea.Batch(m.page.coverCmd(), m.askFavorites())
 		}
-	case artistMsg, artistPhotoMsg, artistCoverMsg:
+	case artistMsg, artistPhotoMsg, artistCoverMsg, artistAlbumsMsg:
 		if m.artist != nil {
 			cmd := m.artist.update(msg)
-			return m, cmd
+			return m, tea.Batch(cmd, m.askFavorites())
 		}
 	case libraryListMsg:
 		m.libraryList(msg)
+		return m, m.askFavorites()
 	case libraryTracksMsg:
 		m.lib.gotTracks(msg)
 		if msg.id == m.lib.opened.ID {
-			return m, m.lib.coverCmd()
+			return m, tea.Batch(m.lib.coverCmd(), m.askFavorites())
 		}
+	case favoritesMsg:
+		m.gotFavorites(msg)
+	case songStatusMsg:
+		m.gotSongStatus(msg)
+	case listStatusMsg:
+		m.gotListStatus(msg)
+	case deletedMsg:
+		return m.gotDeleted(msg)
+	case playlistsMsg:
+		m.gotPlaylists(msg)
+	case stationMsg:
+		return m.gotStation(msg)
+	case favoriteFailedMsg:
+		m.setStar(msg.id, !msg.on)
+		m.note, m.noteAt = msg.err.Error(), m.t
 	case songLinksMsg:
 		return m.gotSongLinks(msg)
 	case listArtMsg:
@@ -823,6 +873,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm != nil {
 			return m.updateConfirm(msg)
 		}
+		if m.doomed != nil {
+			return m.updateDoomed(msg)
+		}
+		if m.menu != nil {
+			return m.updateMenu(msg)
+		}
 		if m.goMenu != nil {
 			return m.updateGoMenu(msg)
 		}
@@ -851,6 +907,9 @@ const (
 
 func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.phase != phaseReady {
+		if m.form != nil {
+			return m.updateSignIn(msg)
+		}
 		if s := msg.String(); s == "q" || s == "ctrl+c" {
 			m.closeVisualizerAsync()
 			return m, tea.Quit
@@ -873,6 +932,12 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		default:
 			return m, nil
 		}
+	}
+	if m.doomed != nil {
+		return m.updateDoomed(msg)
+	}
+	if m.menu != nil {
+		return m.updateMenu(msg)
 	}
 	if m.goMenu != nil {
 		return m.updateGoMenu(msg)
@@ -976,6 +1041,16 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.removeChosen()
 	case "g":
 		return m.openGoMenu()
+	case "m":
+		return m.openSongMenu()
+	case "M":
+		return m.toggleMute()
+	case "t":
+		m.openSleepMenu()
+	case "shift+up":
+		return m.moveQueued(-1)
+	case "shift+down":
+		return m.moveQueued(1)
 	case "R": // reload the web player when it wedges
 		m.note, m.noteAt = "reloading engine…", m.t
 		m.lyFor = ""
@@ -1145,7 +1220,7 @@ func (m model) queuePanel(w, h int) string {
 			slot = "queue"
 		}
 		title, mark, artist, end := m.rowName(slot, fmt.Sprint(i, tr.ID), selected || i == m.st.QueuePos,
-			tr.Title, " — "+tr.Artist, tr.Explicit, w-width(prefix)-width(dur)-2)
+			tr.Title, " — "+tr.Artist, m.marks(tr.ID, tr.Explicit), w-width(prefix)-width(dur)-2)
 		left := colored(accentHi, false, prefix) +
 			colored(ts, false, title) + mark + colored(as, false, artist) + end
 		gap := w - width(left) - width(dur) - 1
@@ -1484,6 +1559,12 @@ func (m model) queueTitle() string {
 		left += tr.Duration
 	}
 	name := "QUEUE"
+	if m.st.Live {
+		if m.source != "" {
+			name += " · " + m.source
+		}
+		return name
+	}
 	tail := fmt.Sprintf(" · %d/%d · %s left", m.st.QueuePos+1, len(q), fmtLongTime(left))
 	if m.source != "" {
 		// A long name gives way so the figures stay.
@@ -1517,11 +1598,13 @@ func (m model) transportPanel(w int) string {
 	if m.eqOpen {
 		hints = eqHints
 	}
+	// a note takes its room from the title, up to half the line
+	noted := 0
 	if m.note != "" {
-		hints = m.note + " "
+		noted = min(width(m.note)+1, w/2)
 	}
 	name, mark, by, end := m.rowName("transport", m.st.Now.ID, true,
-		title, " — "+artist, m.st.Now.Explicit, w-width(" ▀▀ ")-1)
+		title, " — "+artist, m.marks(m.st.Now.ID, m.st.Now.Explicit), w-width(" ▀▀ ")-1-noted)
 	l1 := pink(" ▀▀ ") + colored(fgBright, true, name) + mark + faint(by) + end
 	if album := m.st.Now.Album; album != "" && end == "" {
 		l1 += faint(" · " + album)
@@ -1537,23 +1620,20 @@ func (m model) transportPanel(w int) string {
 	// old line lost its tail without anyone noticing; drop to the short form
 	// instead, and then to nothing, so whatever is shown is shown whole.
 	hints = fitHints(hints, w-width(l1)-1)
+	if m.note != "" {
+		hints = ansi.Truncate(m.note+" ", max(0, w-width(l1)-1), "…")
+	}
 	r1 := faint(hints)
 	line1 := l1 + strings.Repeat(" ", max(1, w-width(l1)-width(r1))) + r1
 
-	volSegs := min((m.st.Volume+9)/17, 6) // 0..6 segments
 	volSt := faint
 	if m.focus == focusPlayer {
 		volSt = pink
 	}
-	shuf, rep := "off", [3]string{"off", "one", "all"}[min(m.st.Repeat, 2)]
-	if m.st.Shuffle {
-		shuf = "on"
-	}
-	r2 := faint(fmt.Sprintf("⇄ %s  ↻ %s  vol ", shuf, rep)) +
-		volSt(strings.Repeat("▮", volSegs)+strings.Repeat("▯", 6-volSegs)) +
-		dim(fmt.Sprintf(" %d%% ", m.st.Volume))
+	before, bars, after := m.volumeStatus()
+	r2 := faint(before) + volSt(bars) + dim(after)
 	times := fmtTime(m.st.Pos) + " "
-	timee := " " + fmtTime(m.st.Dur)
+	timee := " " + m.endTime()
 	_, barW := m.progressGeometry(w)
 	frac := 0.0
 	if m.st.Dur > 0 {
@@ -1585,6 +1665,8 @@ func (m model) bootView() string {
 		// Wrap instead of letting the fixed-grid renderer clip long errors —
 		// open()'s AMTUI_CHROME hint must stay readable on an 80-col terminal.
 		line = lipgloss.NewStyle().Width(max(1, min(m.w-4, 76))).Render(full)
+	} else if m.form != nil {
+		line = m.signInLines()
 	} else {
 		line = lipgloss.NewStyle().Foreground(fgDim).Render(m.spinner() + " " + m.status)
 	}
@@ -1613,6 +1695,12 @@ func (m model) View() string {
 	} else {
 		m.cursor.set(m.searchCursor())
 	}
+	if on, x, y := m.menuCursor(); on {
+		m.cursor.set(on, x, y)
+	}
+	if on, x, y := m.signCursor(); on {
+		m.cursor.set(on, x, y)
+	}
 	m.marq.next()
 	v := m.view()
 	if m.quitOpen && !m.tooSmall() {
@@ -1632,6 +1720,16 @@ func (m model) View() string {
 	if m.eqPick != nil && !m.tooSmall() {
 		x, y := m.eqListOrigin()
 		v = overlayBlock(v, m.eqList(), x, y)
+	}
+	if m.doomed != nil && !m.tooSmall() {
+		box := m.doomedDialog()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
+	}
+	if m.menu != nil && !m.tooSmall() {
+		box := m.menuBox()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
 	}
 	if m.goMenu != nil && !m.tooSmall() {
 		box := m.goMenuBox()
@@ -1728,6 +1826,7 @@ func (m model) listSide(lay layout) string {
 var version = "dev"
 
 func main() {
+	noCoreDumps()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "--version", "-v", "version":
@@ -1739,6 +1838,7 @@ func main() {
 	}
 	m := model{
 		statusCh:  make(chan string, 8),
+		askCh:     make(chan signMsg),
 		status:    "starting…",
 		mprisQuit: make(chan struct{}, 1),
 		cursor:    &cursor{},

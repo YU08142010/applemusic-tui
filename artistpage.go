@@ -25,6 +25,10 @@ type artistView struct {
 	err     string
 	sel     int                    // over the top songs, then the albums
 	covers  map[string]image.Image // by album id, as they arrive
+
+	eng   *engine.Engine
+	pages int           // further pages of albums that have arrived
+	gate  chan struct{} // how many covers are fetched at once
 }
 
 type (
@@ -37,6 +41,14 @@ type (
 		id  string
 		img image.Image
 	}
+	// artistAlbumsMsg names the page that asked, not the artist: the same one
+	// opened again must not get the albums twice.
+	artistAlbumsMsg struct {
+		from   *artistView
+		albums []engine.Track
+		next   string
+		err    error
+	}
 	artistCoverMsg struct {
 		id, album string
 		img       image.Image
@@ -45,7 +57,7 @@ type (
 
 // newArtistView is a new page and the command that fills it.
 func newArtistView(eng *engine.Engine, id string) (*artistView, tea.Cmd) {
-	return &artistView{id: id, loading: true}, func() tea.Msg {
+	return &artistView{id: id, loading: true, eng: eng}, func() tea.Msg {
 		page, err := eng.Artist(id)
 		return artistMsg{id: id, page: page, err: err}
 	}
@@ -64,7 +76,15 @@ func (a *artistView) update(msg tea.Msg) tea.Cmd {
 			a.err = msg.err.Error()
 			return nil
 		}
-		return a.fetchImages()
+		return tea.Batch(a.fetchImages(), a.fetchMore())
+	case artistAlbumsMsg:
+		if msg.from != a || msg.err != nil {
+			return nil // what did arrive stays
+		}
+		a.pages++
+		a.page.Albums = append(a.page.Albums, msg.albums...)
+		a.page.More = msg.next
+		return tea.Batch(a.coverCmds(msg.albums), a.fetchMore())
 	case artistPhotoMsg:
 		if msg.id == a.id {
 			a.img = msg.img
@@ -81,38 +101,67 @@ func (a *artistView) update(msg tea.Msg) tea.Cmd {
 }
 
 // Covers in a list are small, and only so many are fetched at once: an artist
-// can have dozens of albums.
+// can have hundreds of albums.
 const (
 	albumArtPx  = 160
 	albumArtAll = 6
+	albumPages  = 20 // further pages read, ten albums each
 )
 
-// fetchImages reads the photo and the album covers. A failed one stays a
-// placeholder.
+// coverFallbacks are the sizes asked for when the wanted one is refused. They
+// are common ones, which the server has ready more often.
+var coverFallbacks = []int{600, 300}
+
+// fetchMore reads the next page of albums, if there is one.
+func (a *artistView) fetchMore() tea.Cmd {
+	eng, next := a.eng, a.page.More
+	if next == "" || a.pages >= albumPages {
+		return nil
+	}
+	return func() tea.Msg {
+		albums, after, err := eng.ArtistAlbums(next)
+		return artistAlbumsMsg{from: a, albums: albums, next: after, err: err}
+	}
+}
+
+// fetchImage reads one picture. The server keeps refusing some sizes of some
+// covers while serving others. One that never comes stays a placeholder.
+func (a *artistView) fetchImage(template string, px int, wrap func(image.Image) tea.Msg) tea.Cmd {
+	if a.gate == nil {
+		a.gate = make(chan struct{}, albumArtAll)
+	}
+	gate := a.gate
+	return func() tea.Msg {
+		gate <- struct{}{}
+		defer func() { <-gate }()
+		ctx, cancel := context.WithTimeout(context.Background(), artworkTimeout)
+		defer cancel()
+		for _, size := range append([]int{px}, coverFallbacks...) {
+			if img, err := fetchArtwork(ctx, artworkURL(template, size)); err == nil {
+				return wrap(img)
+			}
+		}
+		return wrap(nil)
+	}
+}
+
+// fetchImages reads the photo and the covers of the first albums.
 func (a *artistView) fetchImages() tea.Cmd {
 	id := a.id
-	gate := make(chan struct{}, albumArtAll)
-	fetch := func(url string, wrap func(image.Image) tea.Msg) tea.Cmd {
-		return func() tea.Msg {
-			gate <- struct{}{}
-			defer func() { <-gate }()
-			ctx, cancel := context.WithTimeout(context.Background(), artworkTimeout)
-			defer cancel()
-			img, err := fetchArtwork(ctx, url)
-			if err != nil {
-				img = nil
-			}
-			return wrap(img)
-		}
+	var photo tea.Cmd
+	if a.page.Art != "" {
+		photo = a.fetchImage(a.page.Art, artworkPx, func(img image.Image) tea.Msg { return artistPhotoMsg{id: id, img: img} })
 	}
+	return tea.Batch(photo, a.coverCmds(a.page.Albums))
+}
+
+func (a *artistView) coverCmds(albums []engine.Track) tea.Cmd {
+	id := a.id
 	var cmds []tea.Cmd
-	if url := artworkURL(a.page.Art, artworkPx); url != "" {
-		cmds = append(cmds, fetch(url, func(img image.Image) tea.Msg { return artistPhotoMsg{id: id, img: img} }))
-	}
-	for _, t := range a.page.Albums {
+	for _, t := range albums {
 		album := t.ID
-		if url := artworkURL(t.Art, albumArtPx); url != "" {
-			cmds = append(cmds, fetch(url, func(img image.Image) tea.Msg { return artistCoverMsg{id, album, img} }))
+		if t.Art != "" {
+			cmds = append(cmds, a.fetchImage(t.Art, albumArtPx, func(img image.Image) tea.Msg { return artistCoverMsg{id, album, img} }))
 		}
 	}
 	return tea.Batch(cmds...)
@@ -231,7 +280,7 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 			mark, ink = "▸ ", fgBright
 		}
 		room := max(0, w-width(mark)-width(label)-width(right)-2)
-		title, tail, _, end := m.rowName("artist", fmt.Sprint(i), i == a.sel && focused, title, "", isExplicit, room)
+		title, tail, _, end := m.rowName("artist", fmt.Sprint(i), i == a.sel && focused, title, "", explicit(isExplicit), room)
 		line := colored(accentHi, false, mark) + colored(fgFaint, false, label) + colored(ink, false, title) + tail + end +
 			strings.Repeat(" ", max(1, room-width(title)-width(tail)-width(end)+1)) + colored(fgFaint, false, right)
 		if i == a.sel && focused {
@@ -271,7 +320,7 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 				}
 				name := colored(ink, false, ansi.Truncate(text, room, "…"))
 				if r == artRows/2-1 { // the title's row
-					title, tail, _, end := m.rowName("artist", fmt.Sprint(n, t.ID), chosen && focused, text, "", t.Explicit, room)
+					title, tail, _, end := m.rowName("artist", fmt.Sprint(n, t.ID), chosen && focused, text, "", m.marks(t.ID, t.Explicit), room)
 					name = colored(ink, false, title) + tail + end
 				}
 				after := "  " + name

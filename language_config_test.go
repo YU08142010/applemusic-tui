@@ -14,7 +14,7 @@ func TestConnectAsksForTheConfiguredLanguage(t *testing.T) {
 		{"", "en-US"}, {"ja", "ja"}, {"zh-Hans-CN", "zh-Hans-CN"}, {"japanese", "en-US"},
 	} {
 		var got string
-		engineConnect = func(_, _ bool, language, _ string, _ func(string)) (*engine.Engine, error) {
+		engineConnect = func(_, _ bool, language, _ string, _ func(string), _ engine.Asker) (*engine.Engine, error) {
 			got = language
 			return nil, nil
 		}
@@ -46,7 +46,7 @@ func TestConnectAsksForTheConfiguredCountry(t *testing.T) {
 		{"", ""}, {"auto", ""}, {"us", "us"}, {"JP", "jp"}, {"japan", ""},
 	} {
 		var got string
-		engineConnect = func(_, _ bool, _, country string, _ func(string)) (*engine.Engine, error) {
+		engineConnect = func(_, _ bool, _, country string, _ func(string), _ engine.Asker) (*engine.Engine, error) {
 			got = country
 			return nil, nil
 		}

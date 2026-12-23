@@ -23,8 +23,8 @@ func explicit(is bool) string {
 
 // fitName shortens a title, and then what follows it, to leave a row of room
 // cells its mark. The title keeps at least half of them.
-func fitName(title, tail string, isExplicit bool, room int) (string, string) {
-	room -= width(explicit(isExplicit))
+func fitName(title, tail, mark string, room int) (string, string) {
+	room -= width(mark)
 	title = ansi.Truncate(title, max(1, room-width(tail), room/2), "…")
 	return title, ansi.Truncate(tail, max(0, room-width(title)), "…")
 }

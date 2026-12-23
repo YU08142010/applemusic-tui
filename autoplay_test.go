@@ -12,7 +12,7 @@ func TestConnectPassesTheAutoplaySetting(t *testing.T) {
 	var got []bool
 	old := engineConnect
 	t.Cleanup(func() { engineConnect = old })
-	engineConnect = func(autoplay, _ bool, _, _ string, _ func(string)) (*engine.Engine, error) {
+	engineConnect = func(autoplay, _ bool, _, _ string, _ func(string), _ engine.Asker) (*engine.Engine, error) {
 		got = append(got, autoplay)
 		return nil, errors.New("stub")
 	}

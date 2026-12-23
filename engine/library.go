@@ -37,6 +37,9 @@ func (e *Engine) LibrarySection(section string) ([]LibraryItem, error) {
 	if section == "made" {
 		return e.readItems(madeJS, "")
 	}
+	if body, ok := storeSections[section]; ok {
+		return e.readStore(body)
+	}
 	kind, ok := librarySections[section]
 	if !ok {
 		return nil, fmt.Errorf("unknown library section %q", section)
@@ -240,6 +243,39 @@ func (e *Engine) readItems(js, kind string) ([]LibraryItem, error) {
 			it.Kind = kind
 		}
 		out[i] = LibraryItem{Track: it.track(), Artists: it.Artists, Disc: it.Disc, Number: it.Number, Year: it.Year, Group: it.Group}
+	}
+	return out, nil
+}
+
+// readStore reads a list made by a storeSections script.
+func (e *Engine) readStore(body string) ([]LibraryItem, error) {
+	var res []struct {
+		jsTrack
+		Year  int    `json:"year"`
+		Group string `json:"group"`
+	}
+	var raw string
+	tctx, cancel := context.WithTimeout(e.ctx, libraryTimeout)
+	defer cancel()
+	if err := chromedp.Run(tctx, chromedp.Evaluate(storeJS(body), &raw, awaitPromise)); err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Value json.RawMessage `json:"value"`
+		Err   string          `json:"err"`
+	}
+	if err := json.Unmarshal([]byte(raw), &answer); err != nil {
+		return nil, err
+	}
+	if answer.Err != "" {
+		return nil, errors.New(answer.Err)
+	}
+	if err := json.Unmarshal(answer.Value, &res); err != nil {
+		return nil, err
+	}
+	out := make([]LibraryItem, len(res))
+	for i, it := range res {
+		out[i] = LibraryItem{Track: it.track(), Year: it.Year, Group: it.Group}
 	}
 	return out, nil
 }

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -47,13 +45,9 @@ func (l layout) queueTop() int  { return tabBarH + 2 }
 // the clock before the bar begins.
 func (m model) progressGeometry(w int) (x, width int) {
 	times := fmtTime(m.st.Pos) + " "
-	timee := " " + fmtTime(m.st.Dur)
-	shuf, rep := "off", [3]string{"off", "one", "all"}[min(m.st.Repeat, 2)]
-	if m.st.Shuffle {
-		shuf = "on"
-	}
-	right := fmt.Sprintf("⇄ %s  ↻ %s  vol ", shuf, rep) +
-		strings.Repeat("▮", 6) + fmt.Sprintf(" %d%% ", m.st.Volume)
+	timee := " " + m.endTime()
+	before, bars, after := m.volumeStatus()
+	right := before + bars + after
 	barW := max(10, w-lipgloss.Width(times)-lipgloss.Width(timee)-lipgloss.Width(right)-8)
 	return 6 + lipgloss.Width(times), barW
 }
@@ -94,6 +88,21 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.eqMouse(msg)
+	}
+	if m.doomed != nil {
+		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		if b := dialogButtonAt(msg.X, msg.Y, m.w, m.h, m.doomedDialog(), deleteButtons); b >= 0 {
+			return m.answerDelete(b)
+		}
+		return m, nil
+	}
+	if m.menu != nil {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.menuMouse(msg)
 	}
 	if m.goMenu != nil {
 		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {

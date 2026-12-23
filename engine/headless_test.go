@@ -65,7 +65,7 @@ func TestSignInHeadlessOpensAWindowOnlyToLogIn(t *testing.T) {
 				return nil
 			}
 
-			if _, _, err := signIn("dir", modeHeadless, func(string) {}); err != nil {
+			if _, _, err := signIn("dir", modeHeadless, func(string) {}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(log, test.want) {

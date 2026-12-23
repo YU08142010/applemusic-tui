@@ -21,6 +21,7 @@
 start_tab = "player"    # the tab shown at start: "player" or "library"
 scroll_titles = true    # false cuts long names with "…" instead of scrolling
 confirm_quit = true     # false makes "q" quit without asking
+notify = true           # a desktop notification for each new song (notify-send)
 
 [visualizer]
 peaks = true   # falling peak markers above the spectrum bars
@@ -54,6 +55,9 @@ language = "en-US"
 # Chrome runs with no window at all. A window still opens when you have to sign
 # in. false keeps a normal window and moves it off screen instead.
 headless = true
+# Ask for the Apple Account email, password and verification code in the
+# terminal. false opens a browser window to sign in instead.
+terminal_sign_in = true
 
 [playback]
 # true lets Apple Music append recommended tracks when the queue runs out (the

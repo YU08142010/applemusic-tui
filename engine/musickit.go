@@ -88,6 +88,7 @@ const stateJS = `(async () => {
     volume: Math.round((mk.volume || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld,
     repeat: mk.repeatMode || 0,
+    live: !!(now && (now.type === 'stations' || (now.attributes || {}).isLive)),
     now: now ? fmt(now) : null,
     queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
     queue: q ? q.items.map(fmt) : [],

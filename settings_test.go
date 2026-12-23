@@ -120,11 +120,11 @@ func TestTheHelpFollowsTheSettings(t *testing.T) {
 	help := func(toml string) string {
 		return ansi.Strip(withConfig(mouseModel(120, 40, 1), toml).helpView())
 	}
-	if got := help(""); !strings.Contains(got, "seek −5 s / +5 s") || !strings.Contains(got, "quit (asks first)") {
+	if got := help(""); !strings.Contains(got, "seek 5 s") || !strings.Contains(got, "quit (asks)") {
 		t.Errorf("defaults:\n%s", got)
 	}
 	got := help("[playback]\nseek_seconds = 15\n[ui]\nconfirm_quit = false\n")
-	if !strings.Contains(got, "seek −15 s / +15 s") || strings.Contains(got, "asks first") {
+	if !strings.Contains(got, "seek 15 s") || strings.Contains(got, "(asks)") {
 		t.Errorf("changed:\n%s", got)
 	}
 }

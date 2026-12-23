@@ -45,8 +45,31 @@ func TestArtistReadsThePage(t *testing.T) {
 	for _, a := range p.Albums {
 		names = append(names, a.Kind+" "+a.Title+" "+a.Album)
 	}
-	if got := strings.Join(names, "; "); got != "album Album 1 1971; album Album 2 1972; album Album 3 1973; album Album 4 1974" {
-		t.Errorf("albums = %s", got)
+	// only the first answer is waited for; the rest is asked for afterwards
+	if got := strings.Join(names, "; "); got != "album Album 1 1971; album Album 2 1972" || p.More != "/next?offset=2" {
+		t.Errorf("albums = %s, more = %q", got, p.More)
+	}
+	var asked int
+	eval(t, ctx, `__asked.length`, &asked)
+	if asked != 1 {
+		t.Errorf("%d requests before the page was shown", asked)
+	}
+}
+
+func TestArtistAlbumsComeAPageAtATime(t *testing.T) {
+	ctx := testPage(t)
+	eval(t, ctx, artistMock, nil)
+	e := &Engine{ctx: ctx}
+	albums, next, err := e.ArtistAlbums("/next?offset=2")
+	if err != nil || len(albums) != 1 || albums[0].Title != "Album 3" || albums[0].Kind != "album" || albums[0].Album != "1973" || next != "/next?offset=3" {
+		t.Fatalf("%+v %q %v", albums, next, err)
+	}
+	albums, next, err = e.ArtistAlbums(next)
+	if err != nil || len(albums) != 1 || albums[0].Title != "Album 4" || next != "" {
+		t.Fatalf("%+v %q %v", albums, next, err)
+	}
+	if _, _, err := e.ArtistAlbums("/gone"); err == nil {
+		t.Error("a refused page should say so")
 	}
 }
 

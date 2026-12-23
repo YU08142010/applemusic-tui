@@ -85,16 +85,15 @@ func window(title, tail string, room int, elapsed float64) (string, string) {
 	return a, b + strings.Repeat(" ", max(0, room-width(a)-width(b)))
 }
 
-// rowName lays out a title, its explicit mark and what follows it in room
+// rowName lays out a title, its marks and what follows it in room
 // cells, to be joined in the order returned. An active row that does not fit
 // scrolls, with the mark held at the end.
-func (m model) rowName(slot, id string, active bool, title, tail string, isExplicit bool, room int) (string, string, string, string) {
-	mark := explicit(isExplicit)
+func (m model) rowName(slot, id string, active bool, title, tail string, mark string, room int) (string, string, string, string) {
 	if width(title)+width(mark)+width(tail) <= room {
 		return title, mark, tail, ""
 	}
 	if !active || m.stillTitles {
-		title, tail = fitName(title, tail, isExplicit, room)
+		title, tail = fitName(title, tail, mark, room)
 		return title, mark, tail, ""
 	}
 	room = max(1, room-width(mark))

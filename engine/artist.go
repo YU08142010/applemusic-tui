@@ -15,10 +15,29 @@ type ArtistPage struct {
 	Art      string // photo URL template with {w}/{h} placeholders
 	TopSongs []Track
 	Albums   []Track // Album holds the release year
+	More     string  // where the next albums are, "" when these are all
 }
 
-// artistJS reads one catalog artist. Albums come ten at a time.
+const albumOfJS = `(a) => ({
+  id: String(a.id), kind: 'album', title: a.attributes.name || '',
+  artist: a.attributes.artistName || '',
+  album: String(a.attributes.releaseDate || '').slice(0, 4),
+  art: (a.attributes.artwork && a.attributes.artwork.url) || '',
+  rating: a.attributes.contentRating || '',
+})`
+
+// artistAlbumsJS reads one further page of an artist's albums.
+const artistAlbumsJS = `(async (next) => {
+  const album = ` + albumOfJS + `;
+  const more = (await MusicKit.getInstance().api.music(next)).data;
+  if ((more.errors || []).length) throw new Error(more.errors[0].title || 'no albums');
+  return JSON.stringify({ albums: (more.data || []).map(album), next: more.next || '' });
+})(%s)`
+
+// artistJS reads one catalog artist and the first of the albums. Albums come ten
+// at a time, so the rest are asked for once the page is up.
 const artistJS = `(async (id) => {
+  const album = ` + albumOfJS + `;
   const mk = MusicKit.getInstance();
   const artUrl = (x) => (x.attributes.artwork && x.attributes.artwork.url) || '';
   const r = await mk.api.music('/v1/catalog/' + mk.storefrontId + '/artists/' + encodeURIComponent(id),
@@ -30,15 +49,6 @@ const artistJS = `(async (id) => {
     return JSON.stringify({ err: (bad && (bad.detail || bad.title)) || 'artist not found' });
   }
   const view = (name) => (artist.views && artist.views[name]) || {};
-  const albums = [...(view('full-albums').data || [])];
-  let next = view('full-albums').next;
-  try {
-    for (let page = 0; next && page < 20; page++) {
-      const more = (await mk.api.music(next)).data;
-      albums.push(...(more.data || []));
-      next = more.next;
-    }
-  } catch (e) { /* show the albums that did arrive */ }
   return JSON.stringify({
     id: String(artist.id), name: artist.attributes.name || '',
     bio: artist.attributes.artistBio || '', art: artUrl(artist),
@@ -48,12 +58,8 @@ const artistJS = `(async (id) => {
       artist: s.attributes.artistName || '', album: s.attributes.albumName || '',
       durMs: s.attributes.durationInMillis || 0, art: artUrl(s), rating: s.attributes.contentRating || '',
     })),
-    albums: albums.map((a) => ({
-      id: String(a.id), kind: 'album', title: a.attributes.name || '',
-      artist: a.attributes.artistName || '',
-      album: String(a.attributes.releaseDate || '').slice(0, 4), art: artUrl(a),
-      rating: a.attributes.contentRating || '',
-    })),
+    albums: (view('full-albums').data || []).map(album),
+    next: view('full-albums').next || '',
   });
 })(%s)`
 
@@ -68,6 +74,18 @@ func plainBio(s string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
 }
 
+// ArtistAlbums reads the albums at next, and where the ones after them are.
+func (e *Engine) ArtistAlbums(next string) ([]Track, string, error) {
+	var raw struct {
+		Albums []jsTrack `json:"albums"`
+		Next   string    `json:"next"`
+	}
+	if err := e.evalJSON(fmt.Sprintf(artistAlbumsJS, jsStr(next)), &raw); err != nil {
+		return nil, "", err
+	}
+	return tracks(raw.Albums), raw.Next, nil
+}
+
 // Artist reads the page of the catalog artist with this id.
 func (e *Engine) Artist(id string) (ArtistPage, error) {
 	var raw struct {
@@ -77,6 +95,7 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 		Art    string    `json:"art"`
 		Songs  []jsTrack `json:"songs"`
 		Albums []jsTrack `json:"albums"`
+		Next   string    `json:"next"`
 		Err    string    `json:"err"`
 	}
 	if err := e.evalJSON(fmt.Sprintf(artistJS, jsStr(id)), &raw); err != nil {
@@ -87,6 +106,6 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 	}
 	return ArtistPage{
 		ID: raw.ID, Name: raw.Name, Bio: plainBio(raw.Bio), Art: raw.Art,
-		TopSongs: tracks(raw.Songs), Albums: tracks(raw.Albums),
+		TopSongs: tracks(raw.Songs), Albums: tracks(raw.Albums), More: raw.Next,
 	}, nil
 }

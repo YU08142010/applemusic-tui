@@ -25,12 +25,15 @@ const (
 	secAlbums
 	secSongs
 	secMade
+	secRecent
+	secRadio
+	secCharts
 	secCount
 )
 
 var (
-	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You"}
-	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made"}
+	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts"}
+	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts"}
 )
 
 // How deep into the library the cursor is.
@@ -127,7 +130,7 @@ func sortEntries(sec int, items []engine.LibraryItem) []libEntry {
 			out[i].head = sectionOf(it.Title)
 		}
 	}
-	if sec == secPlaylists || sec == secMade {
+	if sec != secArtists && sec != secAlbums && sec != secSongs {
 		return out
 	}
 	rank := func(head string) int {
@@ -323,8 +326,13 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 		return m.playOpen(*l)
 	}
 	switch e := list[i]; e.Kind {
+	case "station":
+		return m.playStation(e.Track)
 	case "song":
 		all, at := l.playList()
+		if songs := songsOnly(all, at); len(songs) < len(all) { // a chart lists albums too
+			return m.playLibrary(songs, slices.IndexFunc(songs, func(s libEntry) bool { return s.ID == e.ID }), sectionNames[l.sec])
+		}
 		return m.playLibrary(all, at, "Songs")
 	default:
 		l.level, l.opened, l.inSel = levelOpen, e, 0
@@ -355,7 +363,18 @@ func (m model) playsOnEnter() bool {
 		return false
 	}
 	i := m.lib.cursorAt()
-	return i < 0 || list[i].Kind == "song"
+	return i < 0 || list[i].Kind == "song" || list[i].Kind == "station"
+}
+
+// songsOnly is the songs of a list; at is the one that has to be among them.
+func songsOnly(list []libEntry, at int) []libEntry {
+	out := make([]libEntry, 0, len(list))
+	for _, e := range list {
+		if e.Kind == "song" || e.Kind == "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func songIDs(list []libEntry) []string {
@@ -543,7 +562,7 @@ func (m model) libraryRow(l libraryView, e libEntry, w int, selected bool) strin
 		dur = colored(fgFaint, false, fmtTime(e.Duration)) + " "
 	}
 	title, mark, by, end := m.rowName("list", e.ID, selected,
-		e.Title, by, e.Explicit, w-width(lead)-lipgloss.Width(dur)-1)
+		e.Title, by, m.marks(e.ID, e.Explicit), w-width(lead)-lipgloss.Width(dur)-1)
 	left := colored(fgFaint, false, lead) + colored(fgDim, false, title) + mark +
 		colored(fgFaint, false, by) + end
 	line := pad(left, w-lipgloss.Width(dur)-1) + " " + dur

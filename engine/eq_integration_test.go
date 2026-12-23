@@ -16,7 +16,7 @@ import (
 // their edge at the time this was written (confirmed via plain curl,
 // independent of this app) while /albums and /search responded normally.
 func TestEQAttachProducesAudio(t *testing.T) {
-	e, err := Connect(false, false, "en-US", "", func(s string) { t.Log(s) })
+	e, err := Connect(false, false, "en-US", "", func(s string) { t.Log(s) }, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
