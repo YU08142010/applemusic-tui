@@ -74,7 +74,8 @@ func (e *Engine) LibraryTracks(kind, id string) ([]LibraryItem, error) {
 // place in it, on some other song. Only the latest call puts shuffle back.
 const shuffleHoldJS = `(() => {
   const mk = MusicKit.getInstance();
-  if (mk.shuffleMode !== 1 && !window.__amtuiShuffleHeld) return true;
+  if (mk.shuffleMode !== 1 && !window.__amtuiShuffleHeld && !window.__amtuiShuffleOwed) return true;
+  window.__amtuiShuffleOwed = false;
   const turn = window.__amtuiShuffleHeld = (window.__amtuiShuffleTurn = (window.__amtuiShuffleTurn | 0) + 1);
   mk.shuffleMode = 0;
   const want = %s, deadline = Date.now() + 30000;

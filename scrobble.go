@@ -105,6 +105,11 @@ func (m *model) advanceScrobble(elapsed time.Duration) tea.Cmd {
 	again := m.scrPos > m.st.Dur-edge && m.st.Pos < edge && m.st.Dur > 2*edge
 	m.scrPos = m.st.Pos
 
+	if key != m.scrKey && !m.st.Playing {
+		// a stopped song, as a restored one, has not begun
+		m.scrKey, m.scrPlayed, m.scrDone = "", 0, false
+		return nil
+	}
 	if key != m.scrKey || again {
 		m.scrKey, m.scrPlayed, m.scrDone = key, 0, false
 		m.scrStart = time.Now()

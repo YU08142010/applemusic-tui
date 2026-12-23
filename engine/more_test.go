@@ -8,6 +8,7 @@ import (
 
 const moreMock = `(() => {
   window.__calls = [];
+  window.__views = '';
   const res = (data) => ({ data: { data } });
   const it = (id, type, name, more) => ({ id, type, attributes: { name, artistName: 'A', playParams: { id }, ...more } });
   window.MusicKit = { getInstance: () => ({ storefrontId: 'jp', api: { music: async (path, params) => {
@@ -16,15 +17,9 @@ const moreMock = `(() => {
     if (path === '/v1/me/recent/played') return res([it('l.1', 'library-albums', 'Album')]);
     if (path === '/v1/catalog/jp/search/suggestions') return { data: { results: { suggestions: [
       { kind: 'terms', searchTerm: params.term + 'line', displayTerm: params.term + 'line' }, { kind: 'terms', searchTerm: 'hotel' }] } } };
-    if (path === '/v1/me/music-summaries') return res([{ id: 'year-2026', views: {
-      'top-songs': { data: [{ relationships: { song: { data: [{ id: '9', type: 'songs' }] } } }] },
-      'top-albums': { data: [{ relationships: { album: { data: [it('8', 'albums', 'Big')] } } }] },
-      'top-artists': { data: [{ relationships: { artist: { data: [it('7', 'artists', 'Drake')] } } }] } } }]);
-    if (path === '/v1/catalog/jp/songs') return res([it(params.ids, 'songs', 'Fetched')]);
+    if (path === '/v1/catalog/jp/artists/5') __views = params.views;
     if (path === '/v1/catalog/jp/artists/5') return res([{ id: '5', attributes: { name: 'D' }, views: {
-      'latest-release': { data: [it('a1', 'albums', 'New', { releaseDate: '2026-01-02' })] },
-      singles: { data: [it('a2', 'albums', 'One')] },
-      'similar-artists': { data: [it('6', 'artists', 'Future')] } } }]);
+      singles: { data: [it('a2', 'albums', 'One')] } } }]);
     return { data: { errors: [{ title: 'no such path' }] } };
   } } }) };
 })()`
@@ -42,11 +37,10 @@ func named(items []LibraryItem) (out []string) {
 	return
 }
 
-func TestRecentSongsAndReplay(t *testing.T) {
+func TestRecentSongs(t *testing.T) {
 	e := more(t)
 	for section, want := range map[string][]string{
 		"recent": {"Songs/song:Song", "Songs/song:Mine", "Albums & Playlists/album:Album"},
-		"replay": {"Songs/song:Fetched", "Albums/album:Big", "Artists/artist:Drake"},
 	} {
 		got, err := e.LibrarySection(section)
 		if err != nil || !slices.Equal(named(got), want) {
@@ -62,7 +56,12 @@ func TestSuggestionsAndTheRestOfAnArtist(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 	a, err := e.Artist("5")
-	if err != nil || len(a.Latest) != 1 || a.Latest[0].Album != "2026" || len(a.Singles) != 1 || len(a.Similar) != 1 || a.Similar[0].Kind != "artist" {
+	if err != nil || len(a.Singles) != 1 {
 		t.Fatalf("%+v %v", a, err)
+	}
+	var views string
+	eval(t, e.ctx, `__views`, &views)
+	if views != "top-songs,full-albums,singles" {
+		t.Errorf("asked for %q", views)
 	}
 }

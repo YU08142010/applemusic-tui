@@ -236,7 +236,7 @@ rewrite_config() {
 managed_configs() {
 	[ -n "${HOME:-}" ] || return 0
 	for candidate in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.zshrc" "$HOME/.bashrc" \
-		"$HOME/.bash_profile" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
+		"$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
 		"$1" "$candidate"
 	done
 }
@@ -265,7 +265,10 @@ uninstall() {
 	fi
 	kept=${AMTUI_CONFIG_DIR:-${HOME:+$HOME/.config/amtui}}
 	if [ -n "$kept" ]; then
-		printf 'Kept %s (settings and your sign-in).\n' "$kept"
+		printf 'Kept %s (settings).\n' "$kept"
+	fi
+	if [ -n "${HOME:-}" ]; then
+		printf 'Kept %s (your sign-in).\n' "$HOME/.config/amtui/chrome"
 	fi
 }
 
@@ -289,8 +292,7 @@ quote_shell_word() {
 }
 
 chrome_found() {
-	{ [ -n "${AMTUI_CHROME:-}" ] && command -v "$AMTUI_CHROME" >/dev/null 2>&1; } ||
-		command -v google-chrome >/dev/null 2>&1 ||
+	command -v google-chrome >/dev/null 2>&1 ||
 		command -v google-chrome-stable >/dev/null 2>&1
 }
 
@@ -314,7 +316,7 @@ confirm() {
 }
 
 warn_no_browser() {
-	printf '\nWarning: install Google Chrome or Chromium with Widevine support.\n' >&2
+	printf '\nWarning: install Google Chrome before running amtui.\n' >&2
 }
 
 install_chrome_linux() {
@@ -350,25 +352,27 @@ install_chrome_linux() {
 				return
 			fi
 		done
-		printf 'Install Chrome from the AUR (google-chrome) or add Widevine to Chromium.\n' >&2
+		printf 'Install Chrome from the AUR (google-chrome).\n' >&2
 		return
 	fi
 	printf 'Install Google Chrome manually: https://www.google.com/chrome/\n' >&2
 }
 
 ensure_browser() {
-	if browser_found; then
-		chrome_found ||
-			printf '\nWarning: only Chromium was found; full playback needs Widevine.\n' >&2
+	if chrome_found; then
 		return
 	fi
-	printf '\nGoogle Chrome (or Chromium with Widevine) is required to run amtui.\n'
+	if browser_found; then
+		printf '\nWarning: only Chromium was found. amtui needs Google Chrome,\nor require_chrome = false under [browser] in its config.\n' >&2
+	else
+		printf '\nGoogle Chrome is required to run amtui.\n'
+	fi
 	if ! tty_available; then
 		warn_no_browser
 		return
 	fi
 	install_chrome_linux
-	if browser_found; then
+	if chrome_found; then
 		printf 'Browser found — continuing.\n'
 	else
 		warn_no_browser
@@ -422,6 +426,8 @@ esac"
 			CONFIG_BLOCK_1=$sh_path_block
 			if [ -e "$HOME/.bash_profile" ] || [ -L "$HOME/.bash_profile" ]; then
 				CONFIG_FILE_2=$HOME/.bash_profile
+			elif [ -e "$HOME/.bash_login" ] || [ -L "$HOME/.bash_login" ]; then
+				CONFIG_FILE_2=$HOME/.bash_login
 			elif [ -e "$HOME/.profile" ] || [ -L "$HOME/.profile" ]; then
 				CONFIG_FILE_2=$HOME/.profile
 			else
@@ -504,9 +510,19 @@ if [ -n "$CONFIGURED_GOMODCACHE" ] && [ -e "$CONFIGURED_GOMODCACHE" ]; then
 	fi
 fi
 
+# The tag, or the commit after it, as the Makefile labels a release. A source
+# archive has no .git, and only git's own characters reach the linker.
+VERSION=
+if [ -e .git ]; then
+	VERSION=$(git describe --tags --always --dirty 2>/dev/null) || VERSION=
+fi
+case $VERSION in
+*[!A-Za-z0-9._+/-]* | '') VERSION=dev ;;
+esac
+
 printf 'Building %s for %s with %s...\n' "$PROGRAM" "$OS" "$GO_VERSION"
 CGO_ENABLED=0 \
-	go build -trimpath -ldflags="-s -w" -o "$BUILD_DIR/$PROGRAM" .
+	go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$BUILD_DIR/$PROGRAM" .
 
 mkdir -p "$PREFIX" || die "cannot create install directory: $PREFIX"
 if INSTALL_TEMP=$(mktemp "$PREFIX/.amtui-install.XXXXXX"); then

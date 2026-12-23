@@ -88,7 +88,7 @@ func titles(entries []libEntry) []string {
 
 func TestLibrarySectionsAreSortedUnderTheirHeaders(t *testing.T) {
 	m := libModel(t, 100, 34)
-	want := []string{"apple", "Bad Guy", "Éclair", "The Ringer", "Zebra", "1979", "りんご"}
+	want := []string{"apple", "Bad Guy", "Éclair", "The Ringer", "Zebra", "りんご", "1979"}
 	if got := titles(m.lib.lists[secSongs]); !slices.Equal(got, want) {
 		t.Errorf("songs = %q, want %q", got, want)
 	}
@@ -99,10 +99,10 @@ func TestLibrarySectionsAreSortedUnderTheirHeaders(t *testing.T) {
 	for _, e := range m.lib.lists[secSongs] {
 		heads = append(heads, e.head)
 	}
-	if want := []string{"A", "B", "E", "T", "Z", "#", "日本語"}; !slices.Equal(heads, want) {
+	if want := []string{"A", "B", "E", "T", "Z", "かな", "#"}; !slices.Equal(heads, want) {
 		t.Errorf("heads = %q, want %q", heads, want)
 	}
-	for name, want := range map[string]string{"漢字": "日本語", "カナ": "日本語", "ｱｲ": "日本語", "(Intro)": "#", "Ａｂｃ": "A", "": "#"} {
+	for name, want := range map[string]string{"漢字": "漢字", "カナ": "かな", "ｱｲ": "かな", "(Intro)": "#", "Ａｂｃ": "A", "": "#"} {
 		if got := sectionOf(name); got != want {
 			t.Errorf("sectionOf(%q) = %q, want %q", name, got, want)
 		}

@@ -143,6 +143,20 @@ func box(content string, w, h int, border lipgloss.Color) string {
 	return b.String()
 }
 
+// stampVersion writes the version into the right end of a box's bottom border,
+// where there is one drawn and it fits.
+func stampVersion(box string, w int, border lipgloss.Color) string {
+	edge := []rune(ansi.Strip(edgesFor(w, border).bottom))
+	label := " " + version + " "
+	rest := len(edge) - width(label) - 2 // the corners, and a dash after the label
+	if borderStyle == lipgloss.HiddenBorder() || rest < 2 {
+		return box
+	}
+	line := lipgloss.NewStyle().Foreground(border)
+	return box[:strings.LastIndexByte(box, '\n')+1] +
+		line.Render(string(edge[:rest])) + colored(fgFaint, false, label) + line.Render(string(edge[len(edge)-2:]))
+}
+
 // beside joins two blocks whose lines are each of one width, side by side.
 func beside(left, right string) string {
 	l, r := strings.Split(left, "\n"), strings.Split(right, "\n")

@@ -213,7 +213,7 @@ func TestResumeIsSavedAndRestoredOnce(t *testing.T) {
 	if m.restoreCmd() == nil || m.restoreCmd() != nil {
 		t.Error("restored once, at start")
 	}
-	m.forgetAccount()
+	m = feed(m, signedOutMsg{})
 	if _, ok = loadResume(); ok {
 		t.Error("signing out keeps the queue")
 	}

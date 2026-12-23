@@ -1,7 +1,8 @@
 GO ?= go
 
-# VERSION labels the artifacts. Defaults to the current tag, else the short SHA.
-VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
+# VERSION labels the artifacts and `amtui version`. Defaults to the current tag,
+# else the commit counted from the last one.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 DIST ?= dist
 LDFLAGS := -s -w -X main.version=$(VERSION)
 

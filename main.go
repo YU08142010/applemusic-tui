@@ -386,6 +386,7 @@ var engineConnect = engine.Connect
 func (m model) connectCmd() tea.Cmd {
 	ch, autoplay := m.statusCh, configBool(m.cfg, "playback.autoplay", false)
 	headless := configBool(m.cfg, "browser.headless", true)
+	engine.RequireChrome = configBool(m.cfg, "browser.require_chrome", true)
 	language, country := configLanguage(m.cfg), configCountry(m.cfg)
 	var ask engine.Asker
 	if asks := m.askCh; asks != nil && configBool(m.cfg, "browser.terminal_sign_in", true) {
@@ -906,6 +907,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note, m.noteAt = "sign out failed: "+msg.err.Error(), m.t
 			return m, nil
 		}
+		m.dropResume()
 		return m.reconnect("signed out — sign in to Apple Music")
 	case tea.MouseMsg:
 		return m.updateMouse(msg)
@@ -954,7 +956,12 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.searchOpen {
 			next, cmd := m.updateSearch(msg)
-			if n, ok := next.(model); ok && n.searchOpen && n.sQuery != m.sQuery && !n.sBusy {
+			if n, ok := next.(model); ok && n.searchOpen && n.sQuery != m.sQuery && (!n.sBusy || n.sSeq == m.sSeq) {
+				// an answer still on the way is for the words before
+				if n.sBusy {
+					n.sSeq++
+					n.sBusy = false
+				}
 				n, wait := n.typed()
 				return n, tea.Batch(cmd, wait)
 			}
@@ -1223,7 +1230,7 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.focus == focusQueue && m.lib.open {
 			return m.libraryEnter()
 		}
-		if m.focus == focusQueue && len(m.st.Queue) > 0 {
+		if m.focus == focusQueue && len(m.st.Queue) > 0 && !m.queueHidden() {
 			i := m.selIdx
 			m.loading = m.st.Queue[i].Title
 			m.loadSnap, m.loadStart, m.loadHideQueue = snap(m.st), m.t, false
@@ -1307,10 +1314,13 @@ func panel(title, body string, w, h int, focused bool, accentNow lipgloss.Color)
 	return box(pad(head, w)+"\n"+body, w, h, bc)
 }
 
+// queueHidden is whether the spinner stands where the queue's rows were.
+func (m model) queueHidden() bool { return m.loading != "" && m.loadHideQueue }
+
 func (m model) queuePanel(w, h int) string {
 	var b strings.Builder
 	rows := h - 1
-	if m.loading != "" && m.loadHideQueue {
+	if m.queueHidden() {
 		line := lipgloss.NewStyle().Foreground(accentHi).Render(" "+m.spinner()+" ") +
 			lipgloss.NewStyle().Foreground(fgDim).Render("loading ") +
 			lipgloss.NewStyle().Foreground(fgBright).Bold(true).Render(m.loading) +
@@ -1570,10 +1580,7 @@ func (m model) vizPanel(w, h int) string {
 
 func (m model) lyricsPanel(w, h int) string {
 	rows := h - 1
-	artCols, artRows := 0, 0
-	if configBool(m.cfg, "artwork.enabled", true) && m.art != nil {
-		artCols, artRows = artworkLayout(w, rows, configInt(m.cfg, "artwork.min_lyrics_width", 30), m.lyricsWidth())
-	}
+	artCols, artRows := m.lyricsArt(w, rows)
 	textW := w
 	if artCols > 0 {
 		textW = w - artCols - artworkGap
@@ -1599,6 +1606,14 @@ func (m model) lyricsPanel(w, h int) string {
 		b.WriteString(left + strings.Repeat(" ", artworkGap) + pad(line, textW) + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// lyricsArt is the size of the cover beside the lyrics, none as 0.
+func (m model) lyricsArt(w, rows int) (cols, lines int) {
+	if !configBool(m.cfg, "artwork.enabled", true) || m.art == nil {
+		return 0, 0
+	}
+	return artworkLayout(w, rows, configInt(m.cfg, "artwork.min_lyrics_width", 30), m.lyricsWidth())
 }
 
 // lyricsWidth is how many columns the lyrics actually use: the widest line plus
@@ -1796,7 +1811,7 @@ func (m model) bootView() string {
 		full := lipgloss.NewStyle().Foreground(accent).Render("✕ "+m.status) +
 			lipgloss.NewStyle().Foreground(fgFaint).Render("  ·  q quit")
 		// Wrap instead of letting the fixed-grid renderer clip long errors —
-		// open()'s AMTUI_CHROME hint must stay readable on an 80-col terminal.
+		// open()'s hint must stay readable on an 80-col terminal.
 		line = lipgloss.NewStyle().Width(max(1, min(m.w-4, 76))).Render(full)
 	} else if m.form != nil {
 		line = m.signInLines()
@@ -1843,10 +1858,6 @@ func (m model) View() string {
 		}
 		return v
 	}
-	if m.quitOpen && !m.tooSmall() {
-		x, y := m.quitOrigin()
-		v = overlayBlock(v, m.quitDialog(), x, y)
-	}
 	if m.bioOpen && m.artist != nil && !m.tooSmall() {
 		box := m.bioBox()
 		x, y := dialogOrigin(m.w, m.h, box)
@@ -1875,6 +1886,10 @@ func (m model) View() string {
 		box := m.confirmDialog()
 		x, y := dialogOrigin(m.w, m.h, box)
 		v = overlayBlock(v, box, x, y)
+	}
+	if m.quitOpen && !m.tooSmall() {
+		x, y := m.quitOrigin()
+		v = overlayBlock(v, m.quitDialog(), x, y)
 	}
 	if m.configDialogOpen() {
 		x, y := m.configDialogOrigin()
@@ -1928,7 +1943,7 @@ func (m model) view() string {
 	if m.focus == focusPlayer {
 		border = m.pulsedAccent()
 	}
-	transport := box(m.transportPanel(tw), tw, 0, border)
+	transport := stampVersion(box(m.transportPanel(tw), tw, 0, border), tw, border)
 
 	frame := stack(m.tabBar(), top, transport)
 	if m.searchOpen {
@@ -2032,7 +2047,7 @@ func main() {
 // forgetAccount drops what was open and what was read from the account: whoever
 // signs in next may be someone else.
 func (m *model) forgetAccount() {
-	m.dropResume()
+	m.restored = false // the new player gets the queue back
 	m.helpOpen, m.quitOpen, m.eqOpen, m.eqPick = false, false, false, nil
 	m.acctOpen, m.acctLoading, m.acctBusy, m.acct = false, false, false, engine.Account{}
 	m.searchOpen, m.sInput, m.sQuery, m.sRes, m.sSel, m.sBusy = false, false, "", nil, 0, false

@@ -91,6 +91,12 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.quitOpen {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			return m.clickQuit(msg.X, msg.Y)
+		}
+		return m, nil
+	}
 	if m.confirm != nil {
 		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
 			return m, nil
@@ -132,12 +138,6 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.menuMouse(msg)
-	}
-	if m.quitOpen {
-		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
-			return m.clickQuit(msg.X, msg.Y)
-		}
-		return m, nil
 	}
 	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 		switch m.tabAt(msg.X, msg.Y) {
@@ -232,7 +232,7 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 func (m model) click(msg tea.MouseMsg, lay layout, inQueue bool) (tea.Model, tea.Cmd) {
 	eng := m.eng
 	switch {
-	case inQueue && len(m.st.Queue) > 0:
+	case inQueue && len(m.st.Queue) > 0 && !m.queueHidden():
 		rows := lay.queueRows()
 		lines, row := m.queueWindow(rows), msg.Y-lay.queueTop()
 		if row < 0 || row >= len(lines) || lines[row].i < 0 {

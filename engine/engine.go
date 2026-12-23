@@ -62,7 +62,11 @@ type Engine struct {
 	primed   bool
 	autoplay bool
 	windows  windowController
+	fresh    bool // signed in or out this run, not yet safe on disk
 }
+
+// freshSignIn marks the context of a browser that was just signed in.
+type freshSignIn struct{}
 
 func profileDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -146,13 +150,16 @@ var quitBrowser = func(ctx context.Context, cancels []context.CancelFunc) error 
 }
 
 func open(dir string, mode browserMode) (context.Context, []context.CancelFunc, error) {
+	if inUse(dir) {
+		return nil, nil, errors.New("amtui is already running")
+	}
 	if err := keepNothing(dir); err != nil {
 		return nil, nil, fmt.Errorf("preparing the browser profile: %w", err)
 	}
 	ctx, cancels := launch(dir, mode)
 	if err := chromedp.Run(ctx, installLanguage(language), chromedp.Navigate("https://music.apple.com/")); err != nil {
 		closeAll(cancels)
-		return nil, nil, fmt.Errorf("launching browser: %w (install Google Chrome or set AMTUI_CHROME to the browser binary)", err)
+		return nil, nil, fmt.Errorf("launching browser: %w (is Google Chrome installed?)", err)
 	}
 	if mode == modeParked {
 		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -324,7 +331,7 @@ func signIn(dir string, mode browserMode, status func(string), ask Asker) (conte
 	}
 	if ask != nil && mode != modeVisible && formSignIn(ctx, ask, status) == nil {
 		if mode == modeParked {
-			return ctx, cancels, nil
+			return context.WithValue(ctx, freshSignIn{}, true), cancels, nil
 		}
 		// Quit cleanly and open again, so the session is on disk even if amtui
 		// is closed right away.
@@ -343,7 +350,7 @@ func signIn(dir string, mode browserMode, status func(string), ask Asker) (conte
 	}
 	switch mode {
 	case modeVisible:
-		return vctx, vcancels, nil
+		return context.WithValue(vctx, freshSignIn{}, true), vcancels, nil
 	case modeParked:
 		// Keep the browser that just authenticated. Closing it and reopening
 		// the profile races Chromium's on-disk session flush: the process is
@@ -358,7 +365,7 @@ func signIn(dir string, mode browserMode, status func(string), ask Asker) (conte
 			closeAll(vcancels)
 			return nil, nil, fmt.Errorf("parking browser window: %w", err)
 		}
-		return vctx, vcancels, nil
+		return context.WithValue(vctx, freshSignIn{}, true), vcancels, nil
 	}
 	// Headless cannot take over a window, so this one has to quit cleanly.
 	status("login detected — restarting without a window…")
@@ -388,6 +395,10 @@ func reopen(dir string, mode browserMode, old context.Context, oldCancels []cont
 // account's own. ask, if not nil, takes the sign-in from the person.
 func Connect(autoplay, headless bool, lang, store string, status func(string), ask Asker) (*Engine, error) {
 	language, country = lang, store
+	// before the profile is touched
+	if err := browserMissing(); err != nil {
+		return nil, err
+	}
 	dir, err := profileDir()
 	if err != nil {
 		return nil, err
@@ -417,12 +428,18 @@ func Connect(autoplay, headless bool, lang, store string, status func(string), a
 		park:     mode == modeParked,
 		autoplay: autoplay,
 		windows:  newWindowController(browserPID(ctx)),
+		fresh:    ctx.Value(freshSignIn{}) != nil,
 	}, nil
 }
 
 func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// a fresh sign-in or sign-out is written out before the browser goes
+	if e.fresh {
+		_ = quitBrowser(e.ctx, e.cancels)
+		return
+	}
 	// ponytail: SIGKILL instead of graceful Browser.close — instant quit,
 	// profile survives, crash-restore bubbles are suppressed by flags.
 	if c := chromedp.FromContext(e.ctx); c != nil && c.Browser != nil {
@@ -698,6 +715,7 @@ func (e *Engine) SignOut() error {
 	_ = e.do(signOutJS)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.fresh = true
 	tctx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
 	defer cancel()
 	// media-user-token is the session; mut-refresh mints a new one, so leaving

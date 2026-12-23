@@ -71,6 +71,14 @@ func (m model) lyricsMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd, bo
 	case tea.MouseButtonWheelDown:
 		return m.browseLyrics(1), nil, true
 	case tea.MouseButtonLeft:
+		// the lines only: not the border, and not the cover beside them
+		left := lay.leftW + 1
+		if art, _ := m.lyricsArt(lay.vw, rows); art > 0 {
+			left += art + artworkGap
+		}
+		if msg.X < left || msg.X > lay.leftW+lay.vw {
+			return m, nil, true
+		}
 		at := m.lyCurrent()
 		if m.lyBrowsing() {
 			at = m.lyCursor

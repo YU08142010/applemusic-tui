@@ -94,8 +94,6 @@ func (m model) artistEnter() (tea.Model, tea.Cmd) {
 		return m, nil
 	case t.Kind == "album":
 		return m.openPage(t)
-	case t.Kind == "artist":
-		return m.openArtist(t.ID)
 	}
 	songs := make([]libEntry, len(m.artist.page.TopSongs))
 	for i, s := range m.artist.page.TopSongs {
@@ -173,7 +171,7 @@ func (m model) pageMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 				if m.page.open {
 					return m.openRowMenu(&m.page)
 				}
-				if t, ok := m.artist.chosen(); !ok || t.Kind == "artist" {
+				if _, ok := m.artist.chosen(); !ok {
 					return m, nil
 				}
 				return m.openSongMenu()

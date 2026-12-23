@@ -57,6 +57,7 @@ var configKeys = map[string]configSetting{
 	"apple.country":            {kindCountry, "auto"},
 	"apple.language":           {kindLanguage, defaultLanguage},
 	"browser.headless":         {kindBool, "true"},
+	"browser.require_chrome":   {kindBool, "true"},
 	"browser.terminal_sign_in": {kindBool, "true"},
 	"playback.autoplay":        {kindBool, "false"},
 	"playback.resume":          {kindBool, "true"},

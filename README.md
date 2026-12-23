@@ -35,12 +35,14 @@ player through MusicKit:
 - **Full Apple Music catalog** — one search box for artists, songs, albums and
   playlists, and it finds a song by a line of its lyrics.
 - **Library** — a second tab with your playlists, artists, albums and songs.
-  Artists, albums and songs are sorted by name under A–Z, `#` and 日本語 headers.
+  Artists, albums and songs are sorted by name under A–Z, then a header for
+  each writing system (Ελληνικά, Кириллица, العربية, 한글, かな, 漢字 and others),
+  then `#`.
   It also has Apple's Made for You, and `f` filters the list
   shown by title or artist, as it does in an album or playlist opened from search
   or an artist's page.
-- **Recently played, radio, charts and Replay** — also in the Library: the songs,
-  albums and playlists you played lately, the year's most played (Replay), Apple's live stations and your recent ones, and the charts, shown by
+- **Recently played, radio and charts** — also in the Library: the songs,
+  albums and playlists you played lately, Apple's live stations and your recent ones, and the charts, shown by
   their covers: the top songs as one list, then playlists and albums. A live
   station shows its cover where the lyrics would be. A song can start a station
   of music like it.
@@ -53,8 +55,7 @@ player through MusicKit:
   the end of the song. Each new song is announced with `notify-send`, if you
   have it (`[ui] notify = false` to stop).
 - **Artist pages** — an artist found by search has a page with a photo, a short
-  biography, the latest release, top songs, albums, singles and similar
-  artists. `MORE` pops up the whole biography.
+  biography, top songs, albums and singles. `MORE` pops up the whole biography.
 - **Search suggestions** — offered under the box while you type.
 - **Resume** — the last queue, song and position come back, stopped, at the
   next start (`[playback] resume = false` to start empty).
@@ -123,8 +124,9 @@ through the system mixer (the web player serves AAC 256; no lossless).
 
 - An active **Apple Music subscription**
 - **Go 1.26+** (to build from source)
-- **Chrome or Chromium** with Widevine — `google-chrome`, or Chromium with the
-  Widevine plugin (e.g. `chromium-widevine` on the AUR)
+- **Google Chrome**. To use Chromium, Brave, Edge or Vivaldi instead, set
+  `require_chrome = false` under `[browser]`; without Widevine they play only
+  previews
 - **Linux** with `pipewire-pulse` (or plain PulseAudio) for the live visualizer
 
 > Designed for Arch and Ubuntu. With `headless = false` on Hyprland, the window is hidden
@@ -144,7 +146,7 @@ cd applemusic-tui
 The script builds from source and installs `amtui` into `~/.local/bin`, adding
 it to PATH for zsh / bash / fish. `--prefix DIR` installs elsewhere, `--no-path` leaves your
 shell config alone. If Chrome is missing, the installer offers to install it
-(the official `.deb` or the AUR). `AMTUI_CHROME` counts as a browser too.
+(the official `.deb` or the AUR).
 
 `./install.sh --uninstall` removes `amtui` and the PATH lines the installer
 added (give the same `--prefix` if you used one). `~/.config/amtui`, with your
@@ -240,8 +242,8 @@ is empty it lists what you chose before (kept in `~/.config/amtui/history`).
 In an opened album or playlist, `Enter` plays it from the selected song and
 `Esc` closes it.
 
-On an artist's page, `↑` `↓` / `j` `k` move through the latest release, top
-songs, albums, singles and similar artists.
+On an artist's page, `↑` `↓` / `j` `k` move through the top
+songs, albums and singles.
 `Enter` on a song plays the top songs from that one, `Enter` on an album opens
 it (`Esc` comes back to the page), and `Esc` closes the page.
 
@@ -412,9 +414,8 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 
 | Environment variable | Effect |
 | --- | --- |
-| `AMTUI_CHROME` | Path to the Chrome/Chromium binary (overrides auto-detection) |
-| `AMTUI_CONFIG_DIR` | Config directory (default `~/.config/amtui`) |
-| `AMTUI_DEBUG` | Run the browser visibly, with verbose logging |
+| `AMTUI_CONFIG_DIR` | Config directory (default `~/.config/amtui`). The sign-in stays in `~/.config/amtui/chrome` |
+| `AMTUI_DEBUG` | Run the browser in a visible window |
 
 ## Development
 

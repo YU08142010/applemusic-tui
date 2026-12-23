@@ -31,6 +31,9 @@ type signForm struct {
 // signMax is the longest answer taken.
 const signMax = 256
 
+// codeDigits is how long Apple's verification codes are.
+const codeDigits = 6
+
 // signField marks the line being typed on.
 const signField = " ▸ "
 
@@ -53,7 +56,7 @@ func (m model) updateSignIn(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		f.reply <- nil
 		return m.endSignIn(), nil
 	case "enter":
-		if len(f.value) == 0 {
+		if len(f.value) == 0 || (f.prompt.Step == engine.StepCode && len(f.value) < codeDigits) {
 			return m, nil
 		}
 		// encoded straight into bytes: a string could not be wiped

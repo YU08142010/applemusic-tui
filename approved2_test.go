@@ -77,24 +77,22 @@ func TestRecentlyPlayedHasSongsFirst(t *testing.T) {
 	}
 }
 
-func TestArtistPageHasLatestSinglesAndSimilar(t *testing.T) {
+func TestArtistPageHasSinglesUnderAlbums(t *testing.T) {
 	m := featModel(t)
 	m, _ = m.openArtist("5")
 	one := func(id, kind, title string) engine.Track { return engine.Track{ID: id, Kind: kind, Title: title} }
 	page := engine.ArtistPage{
 		ID: "5", Name: "Drake",
-		Latest:   []engine.Track{one("l1", "album", "Newest")},
 		TopSongs: []engine.Track{one("s1", "song", "Hit"), one("s2", "song", "Other")},
 		Albums:   []engine.Track{one("a1", "album", "Views")},
 		Singles:  []engine.Track{one("g1", "album", "Single One")},
-		Similar:  []engine.Track{one("77", "artist", "Future")},
 		More:     "/next",
 	}
 	m = feed(m, artistMsg{id: "5", page: page})
 	m.h = 200
 	view := screen(m)
 	at := -1
-	for _, want := range []string{"Latest", "Newest", "Top Songs", "Hit", "Albums", "Views", "Singles", "Single One", "Similar Artists", "Future"} {
+	for _, want := range []string{"Top Songs", "Hit", "Albums", "Views", "Singles", "Single One"} {
 		i := strings.Index(view[at+1:], want)
 		if i < 0 {
 			t.Fatalf("no %q in order on\n%s", want, view)
@@ -107,33 +105,22 @@ func TestArtistPageHasLatestSinglesAndSimilar(t *testing.T) {
 		}
 		return
 	}
-	if got := ids(); !slices.Equal(got, []string{"l1", "s1", "s2", "a1", "g1", "77"}) {
+	if got := ids(); !slices.Equal(got, []string{"s1", "s2", "a1", "g1"}) {
 		t.Fatalf("%q", got)
 	}
-	// ↵ on the latest opens it, on a song plays from there
-	if got, _ := keys(t, m, "enter"); !got.page.open || got.page.opened.ID != "l1" {
-		t.Error("latest did not open")
-	}
-	m.artist.sel = 2
+	// ↵ on a top song plays from there
+	m.artist.sel = 1
 	if !m.playsOnEnter() {
 		t.Error("a top song plays")
 	}
 	if got, cmd := keys(t, m, "enter"); cmd == nil || got.page.open {
 		t.Error("top song")
 	}
-	// albums arriving later leave the cursor on what it was on
-	m.artist.sel = 5
+	// albums arriving later leave the cursor on the single it was on
+	m.artist.sel = 3
 	m = feed(m, artistAlbumsMsg{from: m.artist, albums: []engine.Track{one("a2", "album", "More")}})
-	if got, ok := m.artist.chosen(); !ok || got.ID != "77" {
+	if got, ok := m.artist.chosen(); !ok || got.ID != "g1" {
 		t.Fatalf("cursor moved to %+v", got)
-	}
-	if got, cmd := keys(t, m, "m"); got.menu != nil || cmd != nil {
-		if got.menu != nil && got.menu.song.ID == "77" {
-			t.Error("an artist has no song menu")
-		}
-	}
-	if got, _ := keys(t, m, "enter"); got.artist == nil || got.artist.id != "77" {
-		t.Error("a similar artist opens their page")
 	}
 }
 
@@ -186,21 +173,8 @@ func TestSearchSuggestionsWhileTyping(t *testing.T) {
 	}
 }
 
-func TestReplaySection(t *testing.T) {
-	if sec, ok := sectionNamed("replay"); !ok || sec != secReplay || sectionSource[secReplay] != "replay" {
-		t.Fatal("no Replay section")
-	}
-	m := libModel(t, 100, 34)
-	items := libItems("song", "Hotline")
-	items[0].Group = "Songs"
-	artists := libItems("artist", "Drake")
-	artists[0].Group = "Artists"
-	m = feed(m, libraryListMsg{sec: secReplay, items: append(items, artists...)})
-	m.lib.showSection(secReplay)
-	m.lib.level, m.lib.sel = levelList, 1
-	has(t, m, "1  Hotline", "Artists", "1  Drake")
-	got, _ := keys(t, m, "enter")
-	if got.artist == nil || got.artist.id != artists[0].ID {
-		t.Fatal("an artist of the year opens their page")
+func TestReplayIsNoSection(t *testing.T) {
+	if _, ok := sectionNamed("Replay"); ok {
+		t.Fatal("Replay is still a section")
 	}
 }

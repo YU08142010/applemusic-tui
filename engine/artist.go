@@ -16,9 +16,7 @@ type ArtistPage struct {
 	TopSongs []Track
 	Albums   []Track // Album holds the release year
 	More     string  // where the next albums are, "" when these are all
-	Latest   []Track // the latest release, none or one
 	Singles  []Track // the first of them
-	Similar  []Track // artists
 }
 
 const albumOfJS = `(a) => ({
@@ -44,7 +42,7 @@ const artistJS = `(async (id) => {
   const mk = MusicKit.getInstance();
   const artUrl = (x) => (x.attributes.artwork && x.attributes.artwork.url) || '';
   const r = await mk.api.music('/v1/catalog/' + mk.storefrontId + '/artists/' + encodeURIComponent(id),
-    { views: 'top-songs,full-albums,latest-release,singles,similar-artists', extend: 'artistBio' });
+    { views: 'top-songs,full-albums,singles', extend: 'artistBio' });
   const body = (r && r.data) || {};
   const artist = body.data && body.data[0];
   if (!artist) {
@@ -63,11 +61,7 @@ const artistJS = `(async (id) => {
     })),
     albums: (view('full-albums').data || []).map(album),
     next: view('full-albums').next || '',
-    latest: (view('latest-release').data || []).slice(0, 1).map(album),
     singles: (view('singles').data || []).map(album),
-    similar: (view('similar-artists').data || []).filter((a) => a.attributes).map((a) => ({
-      id: String(a.id), kind: 'artist', title: a.attributes.name || '', art: artUrl(a),
-    })),
   });
 })(%s)`
 
@@ -103,9 +97,7 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 		Art     string    `json:"art"`
 		Songs   []jsTrack `json:"songs"`
 		Albums  []jsTrack `json:"albums"`
-		Latest  []jsTrack `json:"latest"`
 		Singles []jsTrack `json:"singles"`
-		Similar []jsTrack `json:"similar"`
 		Next    string    `json:"next"`
 		Err     string    `json:"err"`
 	}
@@ -117,7 +109,7 @@ func (e *Engine) Artist(id string) (ArtistPage, error) {
 	}
 	return ArtistPage{
 		ID: raw.ID, Name: raw.Name, Bio: plainBio(raw.Bio), Art: raw.Art,
-		Latest: tracks(raw.Latest), Singles: tracks(raw.Singles), Similar: tracks(raw.Similar),
+		Singles:  tracks(raw.Singles),
 		TopSongs: tracks(raw.Songs), Albums: tracks(raw.Albums), More: raw.Next,
 	}, nil
 }

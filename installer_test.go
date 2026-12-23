@@ -620,6 +620,7 @@ case "${1-}" in
       "${CGO_ENABLED-}" "${GOCACHE-}" "${GOMODCACHE-}" \
       >> "$FAKE_GO_LOG"
     shift
+    printf 'args=%s\n' "$*" >> "$FAKE_GO_LOG"
     out=
     while [ "$#" -gt 0 ]; do
       if [ "$1" = "-o" ]; then
@@ -953,24 +954,16 @@ func TestInstallScriptBrowserMessages(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
 		browsers          []string
-		chrome            bool
 		required, widvine bool
 	}{
 		{name: "none", required: true},
 		{name: "chrome", browsers: []string{"google-chrome-stable"}},
 		{name: "both", browsers: []string{"chromium", "google-chrome"}},
 		{name: "chromium only", browsers: []string{"chromium"}, widvine: true},
-		{name: "AMTUI_CHROME", chrome: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
-			var extra []string
-			if tt.chrome {
-				own := filepath.Join(testEnv.root, "my browser")
-				writeExecutable(t, own, "#!/bin/sh\n")
-				extra = []string{"AMTUI_CHROME=" + own}
-			}
-			out := testEnv.runWithBrowsers(t, tt.browsers, extra...)
+			out := testEnv.runWithBrowsers(t, tt.browsers)
 			if got := strings.Contains(out, "is required"); got != tt.required {
 				t.Errorf("browser asked for = %v\n%s", got, out)
 			}

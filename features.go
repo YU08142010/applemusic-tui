@@ -65,7 +65,7 @@ func (m *model) askFavorites() tea.Cmd {
 	for _, t := range m.st.Queue {
 		take(t)
 	}
-	for _, list := range [][]libEntry{m.lib.lists[secSongs], m.lib.chartSongs, m.lib.tracks, m.page.tracks} {
+	for _, list := range [][]libEntry{m.lib.lists[secSongs], m.lib.lists[secRecent], m.lib.chartSongs, m.lib.tracks, m.page.tracks} {
 		for _, e := range list {
 			take(e.Track)
 		}

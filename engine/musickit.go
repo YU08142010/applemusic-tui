@@ -79,7 +79,9 @@ const stateJS = `(async () => {
   if (held && (mk.playbackState === 2 || held.generation !== (window.__amtuiPlayGeneration | 0))) {
     window.__amtuiResume = null;
   }
-  const resting = window.__amtuiResume && q && q.items[window.__amtuiResume.index];
+  ` + heldAtJS + `
+  const restingAt = window.__amtuiResume && q ? heldAt(q, window.__amtuiResume) : -1;
+  const resting = restingAt >= 0 && q.items[restingAt];
   const state = {
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
@@ -92,7 +94,7 @@ const stateJS = `(async () => {
     pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
     dur: leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
     volume: Math.round((mk.volume || 0) * 100),
-    shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld,
+    shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld || !!window.__amtuiShuffleOwed,
     repeat: mk.repeatMode || 0,
     live: !!(now && (now.type === 'stations' || (now.attributes || {}).isLive)),
     now: now ? fmt(now) : null,
@@ -104,7 +106,7 @@ const stateJS = `(async () => {
     Object.assign(state, {
       playing: false, initializing: false, engineReady: false, hiddenStall: false,
       pos: window.__amtuiResume.pos, dur: fmt(resting).durMs / 1000,
-      now: fmt(resting), queuePos: window.__amtuiResume.index,
+      now: fmt(resting), queuePos: restingAt,
     });
   }
   return JSON.stringify(state);
@@ -146,6 +148,15 @@ const signOutJS = `(() => { MusicKit.getInstance().unauthorize(); return true; }
 // in window.__amtuiErr and surfaced by the next state poll.
 
 // trap(name) attaches a rejection recorder to a promise.
+// heldAtJS finds the restored song in the queue, which may have been mixed
+// since: by its id, else at the place it was put.
+const heldAtJS = `const heldAt = (q, held) => {
+    if (q.items[held.index] && String(q.items[held.index].id) === held.id) return held.index;
+    const at = q.items.findIndex((x) => String(x.id) === held.id);
+    return at < 0 ? held.index : at;
+  };
+`
+
 const trapJS = `const trap = (name) => (p) => { if (p && p.catch) p.catch((e) => { window.__amtuiErr = name + ': ' + ((e && e.message) || e); }); };`
 
 // MusicKit action promises can remain pending after the action has succeeded.
@@ -176,7 +187,7 @@ const playerWaitJS = `
 // sync. During the first DRM load, wait for _deferredPlay instead of starting
 // overlapping operations. Never await play/pause promises themselves.
 const playPauseJS = `(() => {
-  ` + trapJS + playerWaitJS + `
+  ` + trapJS + playerWaitJS + heldAtJS + `
   const mk = MusicKit.getInstance();
   const el = document.querySelector('audio');
   const playing = mk.playbackState === 2 && (!el || !el.paused);
@@ -194,7 +205,7 @@ const playPauseJS = `(() => {
       const held = window.__amtuiResume;
       if (held && held.generation === (window.__amtuiPlayGeneration | 0)) {
         window.__amtuiResume = null;
-        trap('resume')(mk.changeToMediaAtIndex(held.index));
+        trap('resume')(mk.changeToMediaAtIndex(heldAt(mk.queue, held)));
         await waitFor(() => {
           const audio = document.querySelector('audio');
           return !!audio && !audio.paused && audio.readyState >= 2;
@@ -484,8 +495,9 @@ const eqJS = `(() => {
 // behind the playing one, in their order.
 const shuffleJS = `(() => {
   const mk = MusicKit.getInstance();
-  const on = mk.shuffleMode === 1 || !!window.__amtuiShuffleHeld;
+  const on = mk.shuffleMode === 1 || !!window.__amtuiShuffleHeld || !!window.__amtuiShuffleOwed;
   window.__amtuiShuffleHeld = 0;
+  window.__amtuiShuffleOwed = false;
   const q = mk.queue;
   const list = () => (q && q._queueItems) || [];
   const waiting = q && q.spliceQueueItems
@@ -514,7 +526,8 @@ const prevTmpl = `(() => {
   const mk = MusicKit.getInstance();
   const jumping = window.__amtuiJumpRunning &&
     (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
-  const at = jumping ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0;
+  const held = window.__amtuiResume;
+  const at = jumping ? 0 : held ? held.pos : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0;
   return at > %d ? %s : %s;
 })()`
 
@@ -535,7 +548,10 @@ const jumpHeadJS = `(() => {
   const q = mk.queue;
 `
 
-const jumpToJS = `  window.__amtuiJumpTarget = i;
+const jumpToJS = `  // a restored song has no audio yet, even where the queue already stands
+  if (window.__amtuiResume) window.__amtuiJumpReload = true;
+  window.__amtuiResume = null;
+  window.__amtuiJumpTarget = i;
   window.__amtuiJumpQueue = window.__amtuiPlayGeneration | 0;
   if (window.__amtuiJumpRunning) return true;
   window.__amtuiJumpRunning = true;
@@ -555,7 +571,8 @@ const jumpToJS = `  window.__amtuiJumpTarget = i;
         }
         // A finished queue stays on its last place with nothing loaded, so
         // choosing that place still has to load it.
-        if ((queue.position | 0) !== target || mk.playbackState === 10) {
+        if ((queue.position | 0) !== target || mk.playbackState === 10 || window.__amtuiJumpReload) {
+          window.__amtuiJumpReload = false;
           let failed = false;
           const pending = mk.changeToMediaAtIndex(target);
           if (pending && pending.catch) {
@@ -600,10 +617,16 @@ const skipJS = jumpHeadJS + `  const step = %d;
   const n = (q && q.items && q.items.length) || 0;
   const pending = window.__amtuiJumpRunning &&
     (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
-  if (!n || mk.repeatMode === 1) { original(); return true; }
+  const held = window.__amtuiResume;
+  if (!n || (mk.repeatMode === 1 && !held)) { original(); return true; }
   let i = (pending ? window.__amtuiJumpTarget : q.position | 0) + step;
   if (mk.repeatMode === 2) i = (i + n) %% n;
-  if (i < 0 || i >= n) { if (!pending) original(); return true; }
+  if (i < 0 || i >= n) {
+    // nothing is loaded to skip from: back is the start of the restored song
+    if (held) { if (step < 0) held.pos = 0; return true; }
+    if (!pending) original();
+    return true;
+  }
   window.__amtuiJumpSettle = Date.now() + 300;
 ` + jumpToJS
 
@@ -618,6 +641,10 @@ const playItemJS = `(() => {
   };
   window.__amtuiStation = '%[1]s' === 'station';
   window.__amtuiResume = null;
+  if (window.__amtuiShuffleOwed) {
+    window.__amtuiShuffleOwed = false;
+    try { mk.shuffleMode = 1; } catch (e) {}
+  }
   try { mk.autoplayEnabled = window.__amtuiAutoplay === true; } catch (e) {}
   try {
     const setQueuePending = mk.setQueue({ %[1]s: %[2]s, startPlaying: true });
@@ -793,6 +820,7 @@ const genresJS = `(async (id) => {
 // setShuffleJS also drops a hold that would turn shuffle back on.
 const setShuffleJS = `(() => {
   window.__amtuiShuffleHeld = 0;
+  window.__amtuiShuffleOwed = false;
   MusicKit.getInstance().shuffleMode = %d;
   return true;
 })()`

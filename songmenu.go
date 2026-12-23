@@ -99,7 +99,7 @@ func (m model) selected() (t engine.Track, playlist string) {
 	case m.pageHasKeys() && m.page.open:
 		l = &m.page
 	case m.pageHasKeys():
-		if t, ok := m.artist.chosen(); ok && t.Kind != "artist" {
+		if t, ok := m.artist.chosen(); ok {
 			return t, ""
 		}
 	case m.lib.open:
@@ -232,7 +232,16 @@ func (m *model) gotSongStatus(msg songStatusMsg) {
 	}
 	m.setStar(msg.id, msg.status.Favorite)
 	menu := *m.menu
+	chosen := menu.entries(*m)
 	menu.status, menu.own = &msg.status, msg.own
+	// rows come and go with the answer; the cursor stays on what it was on
+	if menu.kind == menuSong && menu.sel < len(chosen) {
+		for i, e := range menu.entries(*m) {
+			if e.act == chosen[menu.sel].act {
+				menu.sel = i
+			}
+		}
+	}
 	m.menu = &menu
 }
 

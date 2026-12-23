@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,11 +19,11 @@ import (
 // fontListTimeout bounds fc-list; drawn text is decoration, never a stall.
 const fontListTimeout = 3 * time.Second
 
-// systemFonts lists installed TrueType fonts that cover Japanese, bold first.
-var systemFonts = sync.OnceValue(func() []*sfnt.Font {
+// fontsWith loads installed TrueType fonts that have r, bold first.
+func fontsWith(r rune) []*sfnt.Font {
 	ctx, cancel := context.WithTimeout(context.Background(), fontListTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "fc-list", ":lang=ja:fontformat=TrueType",
+	out, err := exec.CommandContext(ctx, "fc-list", fmt.Sprintf(":charset=%x:fontformat=TrueType", r),
 		"-f", "%{style}\t%{file}\n").Output()
 	if err != nil {
 		return nil
@@ -54,7 +55,14 @@ var systemFonts = sync.OnceValue(func() []*sfnt.Font {
 		}
 	}
 	return fonts
-})
+}
+
+// The installed fonts found so far, and the characters none was found for.
+var (
+	fontMu     sync.Mutex
+	foundFonts []*sfnt.Font
+	noFont     = map[rune]bool{}
+)
 
 var goBold = sync.OnceValue(func() *sfnt.Font {
 	f, _ := sfnt.Parse(gobold.TTF)
@@ -74,10 +82,22 @@ func fontFor(r rune) *sfnt.Font {
 	if f := goBold(); f != nil && has(f) {
 		return f
 	}
-	for _, f := range systemFonts() {
+	fontMu.Lock()
+	defer fontMu.Unlock()
+	for _, f := range foundFonts {
 		if has(f) {
 			return f
 		}
 	}
+	if noFont[r] {
+		return nil
+	}
+	for _, f := range fontsWith(r) {
+		if has(f) {
+			foundFonts = append(foundFonts, f)
+			return f
+		}
+	}
+	noFont[r] = true
 	return nil
 }

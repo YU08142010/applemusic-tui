@@ -13,9 +13,11 @@ import (
 const resumeJS = `(() => {
   const mk = MusicKit.getInstance();
   const ids = %s, index = %d;
-  const generation = window.__amtuiPlayGeneration = (window.__amtuiPlayGeneration | 0) + 1;
+  // something chosen before the restore got its turn is left to play
+  if (window.__amtuiPlayGeneration) return true;
+  const generation = window.__amtuiPlayGeneration = 1;
   window.__amtuiStation = false;
-  window.__amtuiResume = { generation, index, pos: %f };
+  window.__amtuiResume = { generation, index, id: ids[index], pos: %f };
   const fail = (e) => {
     if (window.__amtuiPlayGeneration !== generation) return;
     window.__amtuiResume = null;
@@ -23,6 +25,7 @@ const resumeJS = `(() => {
   };
   try { mk.autoplayEnabled = window.__amtuiAutoplay === true; } catch (e) {}
   // the ids are in the order they were played in
+  if (mk.shuffleMode === 1) window.__amtuiShuffleOwed = true;
   try { mk.shuffleMode = 0; } catch (e) {}
   try {
     const pending = mk.setQueue({ songs: ids, startWith: index, startPlaying: false });

@@ -13,6 +13,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/YU08142010/applemusic-tui/engine"
@@ -28,13 +30,12 @@ const (
 	secRecent
 	secRadio
 	secCharts
-	secReplay
 	secCount
 )
 
 var (
-	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts", "Replay"}
-	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts", "replay"}
+	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You", "Recently Played", "Radio", "Charts"}
+	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made", "recent", "radio", "charts"}
 )
 
 // How deep into the library the cursor is.
@@ -42,11 +43,6 @@ const (
 	levelMenu = iota // on the menu
 	levelList        // in the section's list
 	levelOpen        // in the songs of one playlist, artist or album
-)
-
-const (
-	headOther    = "#"
-	headJapanese = "日本語"
 )
 
 // libEntry is a library item with where it sorts.
@@ -100,11 +96,16 @@ type (
 // sectionOf is the header a name belongs under.
 func sectionOf(name string) string {
 	for _, r := range norm.NFKD.String(name) {
-		switch {
-		case r|0x20 >= 'a' && r|0x20 <= 'z':
+		if p, ok := plainLatin[unicode.ToLower(r)]; ok {
+			r = p
+		}
+		if r < unicode.MaxASCII && r|0x20 >= 'a' && r|0x20 <= 'z' {
 			return string(unicode.ToUpper(r))
-		case unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Han):
-			return headJapanese
+		}
+		for _, s := range scripts {
+			if unicode.In(r, s.tables...) {
+				return s.head
+			}
 		}
 		break
 	}
@@ -127,7 +128,7 @@ func sortKey(name string) string {
 
 // sortEntries orders items the way section shows them: playlists as the library
 // has them, what Apple sends as it came, the rest by name under A to Z, then
-// "#", then Japanese.
+// each writing system, then "#".
 func sortEntries(sec int, items []engine.LibraryItem) []libEntry {
 	out := make([]libEntry, len(items))
 	for i, it := range items {
@@ -139,18 +140,11 @@ func sortEntries(sec int, items []engine.LibraryItem) []libEntry {
 	if sec != secArtists && sec != secAlbums && sec != secSongs {
 		return out
 	}
-	rank := func(head string) int {
-		switch head {
-		case headOther:
-			return 1
-		case headJapanese:
-			return 2
-		}
-		return 0
-	}
+	// the order each language expects of its own letters
+	order := collate.New(language.Und, collate.IgnoreCase)
 	slices.SortStableFunc(out, func(a, b libEntry) int {
-		return cmp.Or(cmp.Compare(rank(a.head), rank(b.head)), cmp.Compare(a.head, b.head),
-			cmp.Compare(sortKey(a.Title), sortKey(b.Title)))
+		return cmp.Or(cmp.Compare(headRank(a.head), headRank(b.head)), cmp.Compare(a.head, b.head),
+			order.CompareString(a.Title, b.Title))
 	})
 	return out
 }
@@ -282,9 +276,6 @@ func (m *model) libraryList(msg libraryListMsg) {
 		id, head = list[l.sel].ID, list[l.sel].head
 	}
 	l.lists[msg.sec] = sortEntries(msg.sec, msg.items)
-	if msg.sec == secReplay {
-		rankEntries(l.lists[msg.sec])
-	}
 	if msg.sec == secCharts {
 		l.lists[msg.sec] = l.gatherCharts(l.lists[msg.sec])
 	}
@@ -340,12 +331,6 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 		return m.playOpen(*l)
 	}
 	switch e := list[i]; e.Kind {
-	case "artist":
-		// one of the year's is the store's, with a page of its own
-		if l.sec == secReplay && l == &m.lib {
-			return m.openArtist(e.ID)
-		}
-		fallthrough
 	default:
 		return m.openEntry(e)
 	case "station":
@@ -591,7 +576,7 @@ func (m model) listBody(l libraryView, focused bool, w, height int) string {
 func (m model) libraryRow(l libraryView, e libEntry, w int, selected bool) string {
 	album := l.level == levelOpen && (l.opened.Kind == "album" || l.opened.Kind == "chart") // numbered
 	lead, by, dur := "  ", "", ""
-	if album || (l.sec == secReplay && l.level != levelOpen) { // numbered
+	if album {
 		number := "   "
 		if e.Number > 0 {
 			number = fmt.Sprintf("%3d", e.Number)
@@ -675,13 +660,4 @@ func (m model) libraryMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
-}
-
-// rankEntries numbers the year's lists, each from its top.
-func rankEntries(entries []libEntry) {
-	rank := map[string]int{}
-	for i := range entries {
-		rank[entries[i].head]++
-		entries[i].Number = rank[entries[i].head]
-	}
 }

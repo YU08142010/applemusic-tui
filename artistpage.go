@@ -84,7 +84,7 @@ func (a *artistView) update(msg tea.Msg) tea.Cmd {
 		}
 		a.pages++
 		// what stands below the albums moves down with them
-		if a.sel >= len(a.page.Latest)+len(a.page.TopSongs)+len(a.page.Albums) {
+		if a.sel >= len(a.page.TopSongs)+len(a.page.Albums) {
 			a.sel += len(msg.albums)
 		}
 		a.page.Albums = append(a.page.Albums, msg.albums...)
@@ -163,7 +163,7 @@ func (a *artistView) fetchImages() tea.Cmd {
 	if a.page.Art != "" {
 		photo = a.fetchImage(a.page.Art, artworkPx, func(img image.Image) tea.Msg { return artistPhotoMsg{id: id, img: img} })
 	}
-	return tea.Batch(photo, a.coverCmds(slices.Concat(a.page.Latest, a.page.Albums, a.page.Singles)))
+	return tea.Batch(photo, a.coverCmds(slices.Concat(a.page.Albums, a.page.Singles)))
 }
 
 func (a *artistView) coverCmds(albums []engine.Track) tea.Cmd {
@@ -181,18 +181,18 @@ func (a *artistView) coverCmds(albums []engine.Track) tea.Cmd {
 // items are the rows of the page that can be chosen, in the order shown.
 func (a *artistView) items() []engine.Track {
 	p := a.page
-	return slices.Concat(p.Latest, p.TopSongs, p.Albums, p.Singles, p.Similar)
+	return slices.Concat(p.TopSongs, p.Albums, p.Singles)
 }
 
 func (a *artistView) rows() int {
 	p := a.page
-	return len(p.Latest) + len(p.TopSongs) + len(p.Albums) + len(p.Singles) + len(p.Similar)
+	return len(p.TopSongs) + len(p.Albums) + len(p.Singles)
 }
 
 // song is which of the top songs is chosen, -1 for none.
 func (a *artistView) song() int {
-	if i := a.sel - len(a.page.Latest); a.sel >= 0 && i >= 0 && i < len(a.page.TopSongs) {
-		return i
+	if a.sel >= 0 && a.sel < len(a.page.TopSongs) {
+		return a.sel
 	}
 	return -1
 }
@@ -355,7 +355,6 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 			i++
 		}
 	}
-	releases("Latest", a.page.Latest)
 	if len(a.page.TopSongs) > 0 {
 		heading("Top Songs")
 		for n, t := range a.page.TopSongs {
@@ -364,12 +363,6 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 	}
 	releases("Albums", a.page.Albums)
 	releases("Singles", a.page.Singles)
-	if len(a.page.Similar) > 0 {
-		heading("Similar Artists")
-		for _, t := range a.page.Similar {
-			row("", t.Title, false, "")
-		}
-	}
 	for len(entries) < len(lines) {
 		entries = append(entries, -1)
 	}

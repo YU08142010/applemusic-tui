@@ -73,6 +73,9 @@ language = "en-US"
 # Chrome runs with no window at all. A window still opens when you have to sign
 # in. false keeps a normal window and moves it off screen instead.
 headless = true
+# Start only with Google Chrome. false uses Chromium, Brave, Edge or Vivaldi
+# when Chrome is not installed; without Widevine they play only previews.
+require_chrome = true
 # Ask for the Apple Account email, password and verification code in the
 # terminal. false opens a browser window to sign in instead.
 terminal_sign_in = true
