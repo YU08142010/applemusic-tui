@@ -143,6 +143,7 @@ type model struct {
 	artFor   string    // track ID the image belongs to
 	artCache *artCache // decoded covers, shared across tracks
 	gfx      *graphics // sixel drawing; nil keeps the half-block artwork
+	marq     *marquee  // where long names are in their scrolling
 
 	// real spectrum; falls back to fake animation
 	vizService  *visualizer.Service
@@ -162,9 +163,23 @@ type model struct {
 	helpOpen bool // the ? overlay; any key dismisses it
 
 	// EQ panel, swapped in for the visualizer by Q; gains persisted to disk
-	eqOpen  bool
-	eqGains [10]int
-	eqSel   int
+	eqOpen    bool
+	eqAuto    bool   // the preset follows the genre
+	autoFor   string // the song whose genre was last asked for
+	bioOpen   bool   // the whole biography, popped up from the artist page
+	bioScroll int
+
+	// from the config; see settings.go
+	stillTitles bool              // long names are cut, not scrolled
+	quitAtOnce  bool              // q does not ask
+	seekBy      time.Duration     // how far ← and → go, 0 for the default
+	genres      map[string]string // presets chosen for genres
+
+	eqGains  [10]int
+	eqCustom [10]int // the mix last made by hand
+	eqOff    bool
+	eqPick   *int // the row chosen in the list P opens, nil while closed
+	eqSel    int
 
 	// the a overlay: who is signed in, and the way back out
 	acctOpen    bool
@@ -312,6 +327,7 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.badPolls = 0
 	m.st = engine.State{}
 	m.confirm, m.goMenu, m.source = nil, nil, "" // the queue goes with the browser
+	m.bioOpen = false
 	m.phase, m.status = phaseBoot, status
 	return m, m.reconnectCmd(eng)
 }
@@ -707,11 +723,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					cmd = tea.Batch(cmd, fetchArtworkCmd(id, tmpl))
 				}
 			}
+			if m.st.Now.ID != m.autoFor {
+				var ask tea.Cmd
+				m, ask = m.askGenre()
+				cmd = tea.Batch(cmd, ask)
+			}
 			// A non-flat EQ that is not yet attached to the current <audio>
 			// element covers first playback, element swaps and page
 			// reloads/reconnects with one mechanism: just keep re-asking.
-			if m.st.Now.ID != "" && !m.st.EQ && !eqIsFlat(m.eqGains) {
-				eng, gains := m.eng, m.eqGains
+			if m.st.Now.ID != "" && !m.st.EQ && !eqIsFlat(m.eqApplied()) {
+				eng, gains := m.eng, m.eqApplied()
 				cmd = tea.Batch(cmd, doCmd(func() error { return eng.SetEQ(gains) }))
 			}
 			if m.sysOK && webVolume != 100 {
@@ -721,6 +742,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		poll := tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pollMsg{} })
 		return m, tea.Batch(poll, cmd)
+	case genreMsg:
+		return m.takeGenre(msg)
 	case lyricsMsg:
 		if msg.id == m.lyFor {
 			m.ly, m.lyBusy = msg.ly, false
@@ -754,7 +777,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id == m.page.opened.ID {
 			return m, m.page.coverCmd()
 		}
-	case artistMsg, artistPhotoMsg:
+	case artistMsg, artistPhotoMsg, artistCoverMsg:
 		if m.artist != nil {
 			cmd := m.artist.update(msg)
 			return m, cmd
@@ -803,6 +826,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.goMenu != nil {
 			return m.updateGoMenu(msg)
 		}
+		if m.eqPick != nil {
+			return m.updateEQList(msg)
+		}
 		if m.quitOpen {
 			return m.updateQuit(msg)
 		}
@@ -834,8 +860,30 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != nil {
 		return m.updateConfirm(msg)
 	}
+	if m.bioOpen && m.artist != nil {
+		switch msg.String() {
+		case "esc", "enter":
+			m.bioOpen = false
+			return m, nil
+		case "up", "k":
+			return m.scrollBio(-1), nil
+		case "down", "j":
+			return m.scrollBio(1), nil
+		case " ", "n", "p", "s", "q", "ctrl+c": // playback and quitting go on
+		default:
+			return m, nil
+		}
+	}
 	if m.goMenu != nil {
 		return m.updateGoMenu(msg)
+	}
+	if m.eqPick != nil {
+		return m.updateEQList(msg)
+	}
+	if m.filterKeys() {
+		if next, taken := m.updateFilter(msg); taken {
+			return next, nil
+		}
 	}
 	if m.audioInitializing() {
 		key := msg.String()
@@ -867,31 +915,27 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.eqSel = (m.eqSel + 1) % 10
 			return m, nil
 		case "down", "j":
-			m.eqGains[m.eqSel] = clampEQGain(m.eqGains[m.eqSel] - 1)
-			saveEQGains(m.eqGains)
-			gains := m.eqGains
-			return m, doCmd(func() error { return eng.SetEQ(gains) })
+			return m.setBand(m.eqSel, m.eqGains[m.eqSel]-1)
 		case "up", "k":
-			m.eqGains[m.eqSel] = clampEQGain(m.eqGains[m.eqSel] + 1)
-			saveEQGains(m.eqGains)
-			gains := m.eqGains
-			return m, doCmd(func() error { return eng.SetEQ(gains) })
+			return m.setBand(m.eqSel, m.eqGains[m.eqSel]+1)
 		case "P":
-			m.eqGains = nextEQPreset(m.eqGains)
-			saveEQGains(m.eqGains)
-			gains := m.eqGains
-			return m, doCmd(func() error { return eng.SetEQ(gains) })
+			return m.openEQList(), nil
+		case "b":
+			m.eqOff = !m.eqOff
+			return m.commitEQ()
 		case "0":
-			m.eqGains = [10]int{}
-			saveEQGains(m.eqGains)
-			gains := m.eqGains
-			return m, doCmd(func() error { return eng.SetEQ(gains) })
+			return m.useEQ([10]int{})
+		}
+		switch msg.String() {
+		case " ", "n", "p", "s", "q", "ctrl+c", "?": // playback, help and quitting
+		default:
+			return m, nil
 		}
 	}
 	switch msg.String() {
 	case "q":
-		if m.tooSmall() {
-			return m.quit() // there is no room to ask
+		if m.tooSmall() || m.quitAtOnce {
+			return m.quit() // unwanted, or there is no room to ask
 		}
 		m.quitOpen, m.quitSel = true, quitYes
 	case "ctrl+c":
@@ -939,6 +983,13 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, doCmd(eng.Reload)
 	case "/":
 		return m.openSearch()
+	case "f":
+		switch {
+		case m.pageHasKeys() && m.page.open:
+			m.page.openFind()
+		case m.lib.open && m.focus == focusQueue && !m.rightOpen():
+			m.lib.openFind()
+		}
 	case "l":
 		m.closeRight()
 		if m.lib.open {
@@ -989,12 +1040,12 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "left":
 		if m.focus == focusPlayer {
-			return m.seek(max(m.st.Pos-5*time.Second, 0))
+			return m.seek(max(m.st.Pos-m.seekStep(), 0))
 		}
 		m.chooseButton(false)
 	case "right":
 		if m.focus == focusPlayer {
-			return m.seek(min(m.st.Pos+5*time.Second, m.st.Dur))
+			return m.seek(min(m.st.Pos+m.seekStep(), m.st.Dur))
 		}
 		m.chooseButton(true)
 	}
@@ -1087,13 +1138,19 @@ func (m model) queuePanel(w, h int) string {
 		if i == m.st.QueuePos {
 			prefix, ts, as = "▶ ", fgBright, fgDim
 		}
-		left := colored(accentHi, false, prefix) +
-			colored(ts, false, tr.Title) +
-			colored(as, false, " — "+tr.Artist)
 		dur := colored(fgFaint, false, fmtTime(tr.Duration))
+		selected := m.focus == focusQueue && !m.pageHasKeys() && i == m.selIdx
+		slot := "playing"
+		if selected {
+			slot = "queue"
+		}
+		title, mark, artist, end := m.rowName(slot, fmt.Sprint(i, tr.ID), selected || i == m.st.QueuePos,
+			tr.Title, " — "+tr.Artist, tr.Explicit, w-width(prefix)-width(dur)-2)
+		left := colored(accentHi, false, prefix) +
+			colored(ts, false, title) + mark + colored(as, false, artist) + end
 		gap := w - width(left) - width(dur) - 1
 		line := left + strings.Repeat(" ", max(1, gap)) + dur
-		if m.focus == focusQueue && !m.pageHasKeys() && i == m.selIdx {
+		if selected {
 			line = lipgloss.NewStyle().Background(selBg).Render(pad(line, w))
 		}
 		b.WriteString(pad(line, w) + "\n")
@@ -1463,8 +1520,10 @@ func (m model) transportPanel(w int) string {
 	if m.note != "" {
 		hints = m.note + " "
 	}
-	l1 := pink(" ▀▀ ") + colored(fgBright, true, title) + faint(" — "+artist)
-	if album := m.st.Now.Album; album != "" {
+	name, mark, by, end := m.rowName("transport", m.st.Now.ID, true,
+		title, " — "+artist, m.st.Now.Explicit, w-width(" ▀▀ ")-1)
+	l1 := pink(" ▀▀ ") + colored(fgBright, true, name) + mark + faint(by) + end
+	if album := m.st.Now.Album; album != "" && end == "" {
 		l1 += faint(" · " + album)
 	}
 	if m.audioInitializing() {
@@ -1549,11 +1608,30 @@ func (m model) View() string {
 	if m.gfx != nil {
 		m.gfx.reset()
 	}
-	m.cursor.set(m.searchCursor())
+	if on, x, y := m.filterCursor(); on {
+		m.cursor.set(on, x, y)
+	} else {
+		m.cursor.set(m.searchCursor())
+	}
+	m.marq.next()
 	v := m.view()
 	if m.quitOpen && !m.tooSmall() {
 		x, y := m.quitOrigin()
 		v = overlayBlock(v, m.quitDialog(), x, y)
+	}
+	if m.bioOpen && m.artist != nil && !m.tooSmall() {
+		box := m.bioBox()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
+	}
+	if m.eqOpen && !m.helpOpen && !m.tooSmall() {
+		box := m.eqBox()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
+	}
+	if m.eqPick != nil && !m.tooSmall() {
+		x, y := m.eqListOrigin()
+		v = overlayBlock(v, m.eqList(), x, y)
 	}
 	if m.goMenu != nil && !m.tooSmall() {
 		box := m.goMenuBox()
@@ -1619,14 +1697,11 @@ func (m model) view() string {
 
 // playerSide is the right of the Player tab: the visualizer over the lyrics.
 func (m model) playerSide(lay layout) string {
-	if m.rightOpen() && !m.eqOpen {
+	if m.rightOpen() {
 		return m.pageSide(lay)
 	}
 	var vizTitle, vizBody string
-	if m.eqOpen {
-		vizTitle = eqTitle(m.eqGains, m.eqSel)
-		vizBody = eqPanel(lay.vw, lay.vh-2, m.eqGains, m.eqSel)
-	} else if m.st.Now.ID == "" {
+	if m.st.Now.ID == "" {
 		// Nothing loaded: the logo stands where the visualizer will be.
 		rows := lay.vh - 3
 		logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render(strings.Join(banner(lay.vw-2, rows), "\n"))
@@ -1641,7 +1716,7 @@ func (m model) playerSide(lay layout) string {
 
 // listSide is the right of the Library tab.
 func (m model) listSide(lay layout) string {
-	if m.eqOpen || m.rightOpen() {
+	if m.rightOpen() {
 		return m.playerSide(lay)
 	}
 	return panel(m.listTitle(m.lib), m.listPanel(m.lib, m.focus == focusQueue && m.lib.level != levelMenu, lay.vw, lay.qh), lay.vw, lay.qh,
@@ -1667,13 +1742,16 @@ func main() {
 		status:    "starting…",
 		mprisQuit: make(chan struct{}, 1),
 		cursor:    &cursor{},
+		marq:      &marquee{},
 	}
 	m.sys = newSystemVolume(sysvolume.New())
 	writeDefaultConfig()
 	m.cfg = loadConfig()
 	m.mistakes = loadConfigMistakes()
+	m = m.applySettings()
 	m.vizMode = loadVizMode()
-	m.eqGains = loadEQGains()
+	eq := loadEQ()
+	m.eqGains, m.eqCustom, m.eqOff, m.eqAuto = eq.gains, eq.custom, eq.off, eq.auto
 	m.scrobbler = newScrobbler(m.cfg)
 	m.artCache = newArtCache(8)
 	if !mosaicCovers(m.cfg) && terminalHasSixel() {

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -813,4 +814,240 @@ curl() { echo "$4"; exit 0; }
 			}
 		})
 	}
+}
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func (testEnv *installerTestEnv) mustRun(t *testing.T, args ...string) string {
+	t.Helper()
+	output, err := testEnv.run(args...)
+	if err != nil {
+		t.Fatalf("install.sh %v failed: %v\n%s", args, err, output)
+	}
+	return string(output)
+}
+
+func TestInstallScriptKeepsShellConfigModeAndBlankLines(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+	configPath := filepath.Join(testEnv.home, ".zshrc")
+	if err := os.WriteFile(configPath, []byte("# mine\n\nexport A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(configPath, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	testEnv.mustRun(t)
+	first := string(mustReadFile(t, configPath))
+	testEnv.mustRun(t)
+	testEnv.mustRun(t)
+	if got := string(mustReadFile(t, configPath)); got != first {
+		t.Errorf("reruns changed the config:\nfirst: %q\n  now: %q", first, got)
+	}
+	if !strings.HasPrefix(first, "# mine\n\nexport A=1\n\n"+startMarker) {
+		t.Errorf("unexpected layout: %q", first)
+	}
+	if got := modeOf(t, configPath); got != 0o640 {
+		t.Errorf("mode %o, want 640", got)
+	}
+	testEnv.mustRun(t, "--uninstall")
+	if got := string(mustReadFile(t, configPath)); got != "# mine\n\nexport A=1\n" {
+		t.Errorf("uninstall left %q", got)
+	}
+	if got := modeOf(t, configPath); got != 0o640 {
+		t.Errorf("mode after uninstall %o, want 640", got)
+	}
+}
+
+// Blank lines piled up by the old installer go away.
+func TestInstallScriptDropsBlankLinesBeforeItsBlock(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+	configPath := filepath.Join(testEnv.home, ".zshrc")
+	old := "# mine\n\n\n\n" + startMarker + "\nold\n" + endMarker + "\n"
+	if err := os.WriteFile(configPath, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testEnv.mustRun(t)
+	if got := string(mustReadFile(t, configPath)); !strings.HasPrefix(got, "# mine\n\n"+startMarker) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestInstallScriptResolvesRelativePrefixFromTheCallersDirectory(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+	script, err := filepath.Abs("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd := filepath.Join(testEnv.root, "cwd")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--prefix", "./tools"}, {"--uninstall", "--prefix", "tools"}} {
+		cmd := exec.Command("sh", append([]string{script}, args...)...)
+		cmd.Dir, cmd.Env = cwd, testEnv.env
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("install.sh %v: %v\n%s", args, err, output)
+		}
+		installed := filepath.Join(cwd, "tools", "amtui")
+		_, statErr := os.Stat(installed)
+		if args[0] == "--uninstall" {
+			if !os.IsNotExist(statErr) {
+				t.Fatalf("uninstall left %s\n%s", installed, output)
+			}
+			continue
+		}
+		if statErr != nil {
+			t.Fatalf("not installed beside the caller: %v\n%s", statErr, output)
+		}
+		sourced := sourcePOSIXConfigs(t, testEnv.env, filepath.Join(testEnv.home, ".zshrc"))
+		if pathEntryCount(sourced, filepath.Join(cwd, "tools")) != 1 {
+			t.Fatalf("PATH lacks the absolute prefix: %s", sourced)
+		}
+	}
+}
+
+// runWithBrowsers hides the machine's own browsers and terminal.
+func (testEnv *installerTestEnv) runWithBrowsers(t *testing.T, browsers []string, extra ...string) string {
+	t.Helper()
+	tools := filepath.Join(testEnv.root, "tools-only")
+	if err := os.MkdirAll(tools, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sh", "dirname", "awk", "sed", "readlink", "mktemp", "mkdir", "mv", "rm", "chmod", "install", "cp", "stat", "grep"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(tools, name)); err != nil && !os.IsExist(err) {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range browsers {
+		writeExecutable(t, filepath.Join(testEnv.fakeBin, name), "#!/bin/sh\n")
+	}
+	cmd := exec.Command("sh", "./install.sh", "--prefix", filepath.Join(testEnv.root, "prefix"), "--no-path")
+	cmd.Env = append(replaceEnv(testEnv.env, "PATH="+testEnv.fakeBin+":"+tools), extra...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, output)
+	}
+	return string(output)
+}
+
+func TestInstallScriptBrowserMessages(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		browsers          []string
+		chrome            bool
+		required, widvine bool
+	}{
+		{name: "none", required: true},
+		{name: "chrome", browsers: []string{"google-chrome-stable"}},
+		{name: "both", browsers: []string{"chromium", "google-chrome"}},
+		{name: "chromium only", browsers: []string{"chromium"}, widvine: true},
+		{name: "AMTUI_CHROME", chrome: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+			var extra []string
+			if tt.chrome {
+				own := filepath.Join(testEnv.root, "my browser")
+				writeExecutable(t, own, "#!/bin/sh\n")
+				extra = []string{"AMTUI_CHROME=" + own}
+			}
+			out := testEnv.runWithBrowsers(t, tt.browsers, extra...)
+			if got := strings.Contains(out, "is required"); got != tt.required {
+				t.Errorf("browser asked for = %v\n%s", got, out)
+			}
+			if got := strings.Contains(out, "only Chromium"); got != tt.widvine {
+				t.Errorf("Widevine warning = %v\n%s", got, out)
+			}
+		})
+	}
+}
+
+func TestInstallScriptUninstall(t *testing.T) {
+	testEnv := newInstallerTestEnv(t, "/bin/bash", "Linux")
+	testEnv.mustRun(t)
+	kept := filepath.Join(testEnv.home, ".config", "amtui", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(testEnv.fakeBin, "go")); err != nil {
+		t.Fatal(err)
+	}
+	// from another shell than the one that installed it
+	testEnv.env = replaceEnv(testEnv.env, "SHELL=/usr/bin/fish")
+	binary := filepath.Join(testEnv.home, ".local", "bin", "amtui")
+	for run := range 2 {
+		out := testEnv.mustRun(t, "--uninstall")
+		if _, err := os.Stat(binary); !os.IsNotExist(err) {
+			t.Fatalf("run %d: binary left: %v\n%s", run, err, out)
+		}
+		for _, name := range []string{".bashrc", ".bash_profile"} {
+			if got := string(mustReadFile(t, filepath.Join(testEnv.home, name))); strings.Contains(got, "amtui") {
+				t.Errorf("run %d: %s still has %q", run, name, got)
+			}
+		}
+		if !strings.Contains(out, filepath.Dir(kept)) {
+			t.Errorf("run %d does not say what was kept:\n%s", run, out)
+		}
+	}
+	if got := string(mustReadFile(t, kept)); got != "keep" {
+		t.Errorf("config changed: %q", got)
+	}
+}
+
+func TestInstallScriptUninstallIsCareful(t *testing.T) {
+	t.Run("no-path leaves the shell config", func(t *testing.T) {
+		testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+		testEnv.mustRun(t)
+		configPath := filepath.Join(testEnv.home, ".zshrc")
+		before := mustReadFile(t, configPath)
+		testEnv.mustRun(t, "--uninstall", "--no-path")
+		if !bytes.Equal(before, mustReadFile(t, configPath)) {
+			t.Error("config changed")
+		}
+	})
+	t.Run("malformed block changes nothing", func(t *testing.T) {
+		testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+		testEnv.mustRun(t)
+		if err := os.WriteFile(filepath.Join(testEnv.home, ".profile"), []byte(startMarker+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := testEnv.run("--uninstall"); err == nil {
+			t.Fatalf("accepted:\n%s", out)
+		}
+		assertInstalledCommands(t, filepath.Join(testEnv.home, ".local", "bin"))
+		assertManagedBlock(t, ".zshrc", mustReadFile(t, filepath.Join(testEnv.home, ".zshrc")))
+	})
+	t.Run("symlinked command is left", func(t *testing.T) {
+		testEnv := newInstallerTestEnv(t, "/bin/zsh", "Linux")
+		prefix := filepath.Join(testEnv.root, "prefix")
+		if err := os.MkdirAll(prefix, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(prefix, "amtui")
+		if err := os.Symlink(testEnv.goLog, link); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := testEnv.run("--uninstall", "--prefix", prefix); err == nil {
+			t.Fatalf("accepted:\n%s", out)
+		}
+		if _, err := os.Readlink(link); err != nil {
+			t.Errorf("link gone: %v", err)
+		}
+	})
 }

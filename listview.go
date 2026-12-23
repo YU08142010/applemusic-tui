@@ -148,8 +148,9 @@ func (m model) coverRows(l libraryView, w, h int, text func(string), center func
 		text("")
 	}
 
-	title := ansi.Truncate(l.opened.Title, w, "…")
-	center(colored(accentHi, true, title), width(title))
+	mark := explicit(l.opened.Explicit)
+	title := colored(accentHi, true, ansi.Truncate(l.opened.Title, w-width(mark), "…")) + mark
+	center(title, width(title))
 	year := 0
 	if l.opened.Kind == "album" {
 		for _, t := range l.tracks {
@@ -217,11 +218,11 @@ func (l *libraryView) clickList(row listRow, x, w int, shuffling bool) bool {
 
 // playOpen plays the list, from the chosen song or as the chosen button says.
 func (m model) playOpen(l libraryView) (tea.Model, tea.Cmd) {
-	list := l.entries()
-	if len(list) == 0 {
+	list, i := l.playList()
+	if len(l.entries()) == 0 {
 		return m, nil
 	}
-	source, i := l.whole().Title, l.cursorAt()
+	source := l.whole().Title
 	if i >= 0 { // a chosen song leaves shuffle as it is
 		return m.playLibrary(list, i, source)
 	}

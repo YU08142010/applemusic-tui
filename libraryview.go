@@ -24,12 +24,13 @@ const (
 	secArtists
 	secAlbums
 	secSongs
+	secMade
 	secCount
 )
 
 var (
-	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs"}
-	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs"}
+	sectionNames  = [secCount]string{"Playlists", "Artists", "Albums", "Songs", "Made for You"}
+	sectionSource = [secCount]string{"playlists", "artists", "albums", "songs", "made"}
 )
 
 // How deep into the library the cursor is.
@@ -48,6 +49,7 @@ const (
 type libEntry struct {
 	engine.LibraryItem
 	head string // header it stands under, "" in lists without headers
+	at   int    // place in the whole list, set while it is filtered
 }
 
 type libraryView struct {
@@ -68,6 +70,9 @@ type libraryView struct {
 	err    string
 	cover  image.Image // of the open album or playlist
 	shuf   bool        // the Shuffle button is the chosen one
+
+	finds  [2]finder // the filter of the section's list, and of what is open
+	typing bool      // keys go into the filter's text
 }
 
 type (
@@ -112,16 +117,17 @@ func sortKey(name string) string {
 }
 
 // sortEntries orders items the way section shows them: playlists as the library
-// has them, the rest by name under A to Z, then "#", then Japanese.
+// has them, what Apple sends as it came, the rest by name under A to Z, then
+// "#", then Japanese.
 func sortEntries(sec int, items []engine.LibraryItem) []libEntry {
 	out := make([]libEntry, len(items))
 	for i, it := range items {
-		out[i] = libEntry{LibraryItem: it}
-		if sec != secPlaylists {
+		out[i] = libEntry{LibraryItem: it, head: it.Group}
+		if sec == secArtists || sec == secAlbums || sec == secSongs {
 			out[i].head = sectionOf(it.Title)
 		}
 	}
-	if sec == secPlaylists {
+	if sec == secPlaylists || sec == secMade {
 		return out
 	}
 	rank := func(head string) int {
@@ -164,12 +170,24 @@ func (l libraryView) openStatus() (busy bool, err string) {
 	return l.busy, l.err
 }
 
-// entries is the list on the right.
-func (l libraryView) entries() []libEntry {
+// all is the list on the right before any filter.
+func (l libraryView) all() []libEntry {
 	if l.level == levelOpen {
 		return l.openTracks()
 	}
 	return l.lists[l.sec]
+}
+
+// playList is what playing from here queues, the whole list even when it is
+// filtered, and where the cursor is in it: -1 on the buttons.
+func (l libraryView) playList() ([]libEntry, int) {
+	all, i := l.all(), l.cursorAt()
+	if i >= 0 && l.query() != "" {
+		if list := l.entries(); i < len(list) {
+			i = list[i].at
+		}
+	}
+	return all, i
 }
 
 // cursorAt is the selected entry of that list, kept inside it.
@@ -198,12 +216,17 @@ func (l *libraryView) move(step int) {
 // showSection puts a section on the right, its cursor at the top.
 func (l *libraryView) showSection(sec int) {
 	l.sec, l.sel = sec, 0
+	l.finds[0], l.typing = finder{}, false
 	if sec == secSongs {
 		l.sel = -1
 	}
 }
 
 func (l *libraryView) back() {
+	if l.level == levelList {
+		l.finds[0] = finder{}
+	}
+	l.typing = false
 	l.level = max(levelMenu, l.level-1)
 }
 
@@ -211,6 +234,7 @@ func (l *libraryView) back() {
 // what is already on screen until the answers arrive.
 func (m model) showLibrary() (model, tea.Cmd) {
 	m.lib.open, m.searchOpen, m.focus = true, false, focusQueue
+	m.lib.typing = false
 	cmd := m.loadLibrary()
 	return m, cmd
 }
@@ -239,13 +263,18 @@ func (m *model) libraryList(msg libraryListMsg) {
 		m.note, m.noteAt = msg.err.Error(), m.t
 		return
 	}
-	var id string
-	if msg.sec == l.sec && l.sel >= 0 && l.sel < len(l.lists[msg.sec]) {
-		id = l.lists[msg.sec][l.sel].ID
+	// the chosen entry stays chosen; a recommendation can be under two groups
+	var id, head string
+	shown := *l
+	shown.level = levelList
+	if list := shown.entries(); msg.sec == l.sec && l.sel >= 0 && l.sel < len(list) {
+		id, head = list[l.sel].ID, list[l.sel].head
 	}
 	l.lists[msg.sec] = sortEntries(msg.sec, msg.items)
 	l.loaded[msg.sec], l.errs[msg.sec] = true, ""
-	if i := slices.IndexFunc(l.lists[msg.sec], func(e libEntry) bool { return e.ID == id }); i >= 0 {
+	shown = *l
+	shown.level = levelList
+	if i := slices.IndexFunc(shown.entries(), func(e libEntry) bool { return e.ID == id && e.head == head }); id != "" && i >= 0 {
 		l.sel = i
 	}
 }
@@ -295,9 +324,11 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 	}
 	switch e := list[i]; e.Kind {
 	case "song":
-		return m.playLibrary(list, i, "Songs")
+		all, at := l.playList()
+		return m.playLibrary(all, at, "Songs")
 	default:
 		l.level, l.opened, l.inSel = levelOpen, e, 0
+		l.finds[1], l.typing = finder{}, false
 		l.tracks, l.err, l.busy = nil, "", e.Kind != "artist"
 		l.cover, l.shuf, l.inSel = nil, false, -1
 		if e.Kind == "artist" {
@@ -314,7 +345,7 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 // playsOnEnter is whether ↵ would start audio rather than open a list.
 func (m model) playsOnEnter() bool {
 	if m.pageHasKeys() {
-		return m.page.open || m.artist.sel < len(m.artist.page.TopSongs)
+		return m.page.open || (m.artist.sel >= 0 && m.artist.sel < len(m.artist.page.TopSongs))
 	}
 	if !m.lib.open {
 		return true
@@ -394,19 +425,22 @@ func (m model) listTitle(l libraryView) string {
 		if !l.loaded[l.sec] {
 			return name
 		}
-		return fmt.Sprintf("%s · %d", name, len(l.lists[l.sec]))
+		return name + " · " + l.counted(len(l.lists[l.sec]))
 	}
 	count := ""
 	if busy, err := l.openStatus(); !busy && err == "" {
-		if n := len(l.openTracks()); n == 1 {
+		if n := len(l.openTracks()); l.query() != "" {
+			count = " · " + l.counted(n)
+		} else if n == 1 {
 			count = " · 1 song"
 		} else {
 			count = fmt.Sprintf(" · %d songs", n)
 		}
 	}
 	// A long name gives way so the count stays.
-	room := max(1, m.layout().vw-lipgloss.Width(" ‹ "+count))
-	return "‹ " + lipgloss.NewStyle().MaxWidth(room).Render(l.opened.Title) + count
+	mark := explicit(l.opened.Explicit)
+	room := max(1, m.layout().vw-lipgloss.Width(" ‹ "+mark+count))
+	return "‹ " + lipgloss.NewStyle().MaxWidth(room).Render(l.opened.Title) + mark + count
 }
 
 // listRow is one screen row of the list: an entry, a header rule or a gap.
@@ -451,16 +485,26 @@ func (m model) listPanel(l libraryView, focused bool, w, h int) string {
 	} else if l.loaded[l.sec] {
 		err = "" // a failed refresh leaves the list that is there
 	}
-	list := l.entries()
+	if f := l.find(); f.on && !busy && err == "" {
+		// the text being typed stands over the matches
+		line := " " + colored(fgFaint, false, filterPrompt) + colored(fgBright, false, typedFilter(f.q, w))
+		return pad(line, w) + "\n" + m.listBody(l, focused, w, height-1)
+	}
 	switch {
 	case busy:
 		return centeredRows(colored(fgFaint, false, m.spinner()+" loading…"), w, height)
 	case err != "":
 		return centeredRows(pad(colored(fgDim, false, err), min(lipgloss.Width(err), w)), w, height)
-	case len(list) == 0:
+	}
+	return m.listBody(l, focused, w, height)
+}
+
+// listBody is the rows of the list in a w×height block.
+func (m model) listBody(l libraryView, focused bool, w, height int) string {
+	list := l.entries()
+	if len(list) == 0 {
 		return centeredRows(colored(fgFaint, false, "nothing here"), w, height)
 	}
-
 	var b strings.Builder
 	window := m.visibleRows(l, focused, w, height)
 	for r := range height {
@@ -484,21 +528,24 @@ func (m model) listPanel(l libraryView, focused bool, w, h int) string {
 
 func (m model) libraryRow(l libraryView, e libEntry, w int, selected bool) string {
 	album := l.level == levelOpen && l.opened.Kind == "album"
-	left := "  " + colored(fgDim, false, e.Title)
+	lead, by, dur := "  ", "", ""
 	if album {
 		number := "   "
 		if e.Number > 0 {
 			number = fmt.Sprintf("%3d", e.Number)
 		}
-		left = colored(fgFaint, false, number+"  ") + colored(fgDim, false, e.Title)
+		lead = number + "  "
 	}
 	if e.Artist != "" && !(album && e.Artist == l.artist()) && (e.Kind == "song" || e.Kind == "album") {
-		left += colored(fgFaint, false, " — "+e.Artist)
+		by = " — " + e.Artist
 	}
-	dur := ""
 	if e.Kind == "song" && e.Duration > 0 {
 		dur = colored(fgFaint, false, fmtTime(e.Duration)) + " "
 	}
+	title, mark, by, end := m.rowName("list", e.ID, selected,
+		e.Title, by, e.Explicit, w-width(lead)-lipgloss.Width(dur)-1)
+	left := colored(fgFaint, false, lead) + colored(fgDim, false, title) + mark +
+		colored(fgFaint, false, by) + end
 	line := pad(left, w-lipgloss.Width(dur)-1) + " " + dur
 	if selected {
 		line = lipgloss.NewStyle().Background(selBg).Render(pad(line, w))
@@ -531,6 +578,7 @@ func (m model) libraryMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 	case tea.MouseButtonLeft:
 		switch {
 		case onMenu && row >= 0 && row < secCount:
+			l.typing = false
 			if l.sec != row {
 				l.showSection(row)
 			}
@@ -538,7 +586,15 @@ func (m model) libraryMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 		case !onMenu && row == -1 && l.level == levelOpen: // the title
 			l.back()
 		case !onMenu && row >= 0 && row < lay.queueRows():
-			window := m.visibleRows(*l, false, lay.vw, lay.queueRows())
+			height := lay.queueRows()
+			if l.level != levelMenu {
+				var onList bool
+				if row, height, onList = l.filterClick(row, height); !onList {
+					m.focus = focusQueue
+					return m, nil
+				}
+			}
+			window := m.visibleRows(*l, false, lay.vw, height)
 			if row >= len(window) || !l.clickList(window[row], msg.X-lay.leftW-1, lay.vw, m.st.Shuffle) {
 				return m, nil
 			}

@@ -75,7 +75,9 @@ func TestArtistPageScrollsToTheSelection(t *testing.T) {
 func TestArtistPageShowsThePhoto(t *testing.T) {
 	a := queenPage()
 	a.update(artistPhotoMsg{id: "1", img: image.NewRGBA(image.Rect(0, 0, 8, 8))})
-	if out := shown(t, a, 49, 60); strings.Contains(out, "░") {
+	// the albums below have placeholders of their own
+	out := shown(t, a, 49, 60)
+	if photo, _, _ := strings.Cut(out, "Top Songs"); strings.Contains(photo, "░") {
 		t.Errorf("still the placeholder:\n%s", out)
 	}
 }

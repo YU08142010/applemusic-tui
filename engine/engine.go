@@ -26,6 +26,7 @@ type Track struct {
 	Art                      string // artwork URL template with {w}/{h} placeholders
 	Next                     bool   // chosen to be played next, in a queue
 	Last                     bool   // added to the end of a queue by hand
+	Explicit                 bool
 }
 
 type State struct {
@@ -449,6 +450,7 @@ type jsTrack struct {
 	Art    string `json:"art"`
 	Next   bool   `json:"next"`
 	Last   bool   `json:"last"`
+	Rating string `json:"rating"` // contentRating: "explicit", "clean" or none
 }
 
 func (t jsTrack) track() Track {
@@ -458,6 +460,7 @@ func (t jsTrack) track() Track {
 		Art:      t.Art,
 		Next:     t.Next,
 		Last:     t.Last,
+		Explicit: t.Rating == "explicit",
 	}
 }
 
@@ -532,25 +535,13 @@ func (e *Engine) Prev() error {
 		fmt.Sprintf(seekJS, 0.0), fmt.Sprintf(skipJS, -1)))
 }
 
-// eqPreampDB is the anti-clip preamp: pull everything down by the loudest
-// boost so the chain's peak output never exceeds the unprocessed signal.
-func eqPreampDB(gains [10]int) float64 {
-	max := 0
-	for _, g := range gains {
-		if g > max {
-			max = g
-		}
-	}
-	return float64(-max)
-}
-
 // SetEQ attaches/updates the 10-band Web Audio EQ graph.
 func (e *Engine) SetEQ(gains [10]int) error {
 	b, err := json.Marshal(gains)
 	if err != nil {
 		return err
 	}
-	return e.do(fmt.Sprintf(eqJS, string(b), eqPreampDB(gains)))
+	return e.do(fmt.Sprintf(eqJS, string(b)))
 }
 
 var kinds = map[string]bool{"song": true, "album": true, "playlist": true}
@@ -589,6 +580,20 @@ func (e *Engine) RemoveFromQueue(i int, id string) error {
 type SongLinks struct {
 	Album    Track // empty ID if none is listed
 	ArtistID string
+}
+
+// Genres reads the genres of a catalog or library song, in English. Like
+// SongLinks it takes no lock.
+func (e *Engine) Genres(id string) ([]string, error) {
+	tctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	var raw string
+	if err := chromedp.Run(tctx, chromedp.Evaluate(fmt.Sprintf(genresJS, jsStr(id)), &raw, awaitPromise)); err != nil {
+		return nil, err
+	}
+	var genres []string
+	err := json.Unmarshal([]byte(raw), &genres)
+	return genres, err
 }
 
 // SongLinks reads the album and artist of a catalog or library song. It takes no

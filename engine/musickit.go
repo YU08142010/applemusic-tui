@@ -16,7 +16,7 @@ const stateJS = `(async () => {
       title: a.name || '',
       artist: a.artistName || '',
       album: a.albumName || '',
-      durMs: a.durationInMillis || 0,
+      durMs: a.durationInMillis || 0, rating: a.contentRating || '',
       // Template URL with {w}/{h} placeholders; the Go side picks the size.
       art: (a.artwork && a.artwork.url) || '',
       next: !!(x && x.__amtuiNext),
@@ -397,7 +397,6 @@ const volumeJS = `(() => { MusicKit.getInstance().volume = %f; return true; })()
 const eqJS = `(() => {
   try {
     const gains = %s;
-    const preampDb = %f;
     const freqs = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
     const state = window.__amtuiEQ || (window.__amtuiEQ = {
       ctx: null, graphs: new WeakMap(), failed: new WeakSet(),
@@ -431,8 +430,17 @@ const eqJS = `(() => {
       g = { preamp, filters };
       state.graphs.set(audio, g);
     }
-    g.preamp.gain.value = Math.pow(10, preampDb / 20);
     gains.forEach((db, i) => { g.filters[i].gain.value = db; });
+    // Anti-clip preamp: neighbouring bands add up, so pull everything down by
+    // the highest point of what the filters do together.
+    const at = new Float32Array(512).map((_, i) => 10 * Math.pow(2200, i / 511));
+    const total = new Float32Array(at.length).fill(1);
+    const mag = new Float32Array(at.length), phase = new Float32Array(at.length);
+    for (const filt of g.filters) {
+      filt.getFrequencyResponse(at, mag, phase);
+      mag.forEach((m, i) => { if (!Number.isNaN(m)) total[i] *= m; });
+    }
+    g.preamp.gain.value = 1 / total.reduce((a, b) => Math.max(a, b), 1);
     return true;
   } catch (e) {
     const audio = document.querySelector('audio');
@@ -722,10 +730,32 @@ const linksJS = `(async (id) => {
     return JSON.stringify({
       artist: artist ? String(artist.id) : '',
       album: album ? { id: String(album.id), kind: 'album', title: a.name || '', artist: a.artistName || '',
-        art: (a.artwork && a.artwork.url) || '' } : null,
+        art: (a.artwork && a.artwork.url) || '', rating: a.contentRating || '' } : null,
     });
   } catch (e) {
     return JSON.stringify({ err: (e && e.message) || String(e) });
+  }
+})(%s)`
+
+// genresJS takes a song id. A library song goes by its catalog entry, and one
+// that was uploaded has only its own.
+const genresJS = `(async (id) => {
+  const mk = MusicKit.getInstance();
+  const first = async (path, params) => {
+    const r = await mk.api.music(path, params);
+    return r && r.data && r.data.data && r.data.data[0];
+  };
+  const names = (x) => (x && x.attributes && x.attributes.genreNames) || [];
+  try {
+    if (/^i\./.test(id)) {
+      const own = await first('/v1/me/library/songs/' + id, { include: 'catalog' });
+      const listed = (((own && own.relationships && own.relationships.catalog) || {}).data || [])[0];
+      if (!listed) return JSON.stringify(names(own));
+      id = listed.id;
+    }
+    return JSON.stringify(names(await first('/v1/catalog/' + mk.storefrontId + '/songs/' + id, { l: 'en-US' })));
+  } catch (e) {
+    return '[]';
   }
 })(%s)`
 
@@ -757,7 +787,7 @@ const searchJS = `(async () => {
       out.push({
         id: String(x.id), kind, title: a.name || '',
         artist: a.artistName || a.curatorName || '',
-        album: a.albumName || '', durMs: a.durationInMillis || 0,
+        album: a.albumName || '', durMs: a.durationInMillis || 0, rating: a.contentRating || '',
         art: (a.artwork && a.artwork.url) || '',
       });
     }

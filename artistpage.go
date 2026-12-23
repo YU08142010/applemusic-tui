@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -24,7 +23,8 @@ type artistView struct {
 	img     image.Image // nil until the photo arrives
 	loading bool
 	err     string
-	sel     int // over the top songs, then the albums
+	sel     int                    // over the top songs, then the albums
+	covers  map[string]image.Image // by album id, as they arrive
 }
 
 type (
@@ -37,6 +37,10 @@ type (
 		id  string
 		img image.Image
 	}
+	artistCoverMsg struct {
+		id, album string
+		img       image.Image
+	}
 )
 
 // newArtistView is a new page and the command that fills it.
@@ -47,8 +51,8 @@ func newArtistView(eng *engine.Engine, id string) (*artistView, tea.Cmd) {
 	}
 }
 
-// update takes an artistMsg or artistPhotoMsg meant for this page, and returns
-// what has to be fetched next.
+// update takes a message meant for this page, and returns what has to be
+// fetched next.
 func (a *artistView) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case artistMsg:
@@ -60,24 +64,58 @@ func (a *artistView) update(msg tea.Msg) tea.Cmd {
 			a.err = msg.err.Error()
 			return nil
 		}
-		if url := artworkURL(msg.page.Art, artworkPx); url != "" {
-			id := a.id
-			return func() tea.Msg {
-				ctx, cancel := context.WithTimeout(context.Background(), artworkTimeout)
-				defer cancel()
-				img, err := fetchArtwork(ctx, url)
-				if err != nil {
-					img = nil // the placeholder stays
-				}
-				return artistPhotoMsg{id: id, img: img}
-			}
-		}
+		return a.fetchImages()
 	case artistPhotoMsg:
 		if msg.id == a.id {
 			a.img = msg.img
 		}
+	case artistCoverMsg:
+		if msg.id == a.id && msg.img != nil {
+			if a.covers == nil {
+				a.covers = map[string]image.Image{}
+			}
+			a.covers[msg.album] = msg.img
+		}
 	}
 	return nil
+}
+
+// Covers in a list are small, and only so many are fetched at once: an artist
+// can have dozens of albums.
+const (
+	albumArtPx  = 160
+	albumArtAll = 6
+)
+
+// fetchImages reads the photo and the album covers. A failed one stays a
+// placeholder.
+func (a *artistView) fetchImages() tea.Cmd {
+	id := a.id
+	gate := make(chan struct{}, albumArtAll)
+	fetch := func(url string, wrap func(image.Image) tea.Msg) tea.Cmd {
+		return func() tea.Msg {
+			gate <- struct{}{}
+			defer func() { <-gate }()
+			ctx, cancel := context.WithTimeout(context.Background(), artworkTimeout)
+			defer cancel()
+			img, err := fetchArtwork(ctx, url)
+			if err != nil {
+				img = nil
+			}
+			return wrap(img)
+		}
+	}
+	var cmds []tea.Cmd
+	if url := artworkURL(a.page.Art, artworkPx); url != "" {
+		cmds = append(cmds, fetch(url, func(img image.Image) tea.Msg { return artistPhotoMsg{id: id, img: img} }))
+	}
+	for _, t := range a.page.Albums {
+		album := t.ID
+		if url := artworkURL(t.Art, albumArtPx); url != "" {
+			cmds = append(cmds, fetch(url, func(img image.Image) tea.Msg { return artistCoverMsg{id, album, img} }))
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 func (a *artistView) rows() int { return len(a.page.TopSongs) + len(a.page.Albums) }
@@ -88,6 +126,7 @@ func (a *artistView) move(step int) { a.sel = max(0, min(a.sel+step, a.rows()-1)
 // chosen is the selected song or album.
 func (a *artistView) chosen() (engine.Track, bool) {
 	switch songs := len(a.page.TopSongs); {
+	case a.sel < 0: // MORE
 	case a.sel < songs:
 		return a.page.TopSongs[a.sel], true
 	case a.sel < a.rows():
@@ -107,9 +146,26 @@ func placeholderTile(w, h int) []string {
 	return out
 }
 
+// coverLine is a line of the page that holds one row of an album's cover, drawn
+// only if it comes into sight: before and after go on either side of it.
+type coverLine struct {
+	album, row    int
+	before, after string
+}
+
+// albumArtRows is how tall the covers in the list are.
+func albumArtRows(h int) int {
+	if h < 30 {
+		return 4
+	}
+	return 6
+}
+
 // artistBody is the whole page, however long, and for each line the song or
-// album on it, -1 for none. h only limits how large the photo is.
-func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []int) {
+// album on it, -1 for none. Lines with a cover are left for artistWindow to
+// finish. h only limits how large the pictures are.
+func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []int, covers map[int]coverLine) {
+	covers = map[int]coverLine{}
 	center := func(s string, width int) string {
 		return strings.Repeat(" ", max(0, (w-width)/2)) + s
 	}
@@ -137,14 +193,26 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 	}
 
 	if a.page.Bio != "" {
-		bio := strings.Split(ansi.Wrap(a.page.Bio, max(1, w-6), ""), "\n")
-		if len(bio) > artistBioLines {
+		bio := bioWrapped(a.page.Bio, w)
+		long := len(bio) > artistBioLines
+		if long {
 			bio = bio[:artistBioLines]
 			bio[artistBioLines-1] = ansi.Truncate(bio[artistBioLines-1], max(1, w-8), "") + " …"
 		}
 		lines = append(lines, "")
 		for _, l := range bio {
 			lines = append(lines, "   "+colored(fgDim, false, strings.TrimSpace(l)))
+		}
+		if long {
+			st := lipgloss.NewStyle().Foreground(fgDim).Background(selBg)
+			if a.sel == moreRow && m.focus == focusQueue && m.pageHasKeys() {
+				st = lipgloss.NewStyle().Foreground(fgBright).Background(accent).Bold(true)
+			}
+			for len(entries) < len(lines) {
+				entries = append(entries, -1)
+			}
+			indent := strings.Repeat(" ", max(0, w-width(moreLabel)-3))
+			lines, entries = append(lines, indent+st.Render(moreLabel)), append(entries, moreRow)
 		}
 	}
 
@@ -157,15 +225,15 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 	}
 	focused := m.focus == focusQueue && m.pageHasKeys()
 	i := 0
-	row := func(label, title, right string) {
+	row := func(label, title string, isExplicit bool, right string) {
 		mark, ink := "  ", fgDim
 		if i == a.sel {
 			mark, ink = "▸ ", fgBright
 		}
 		room := max(0, w-width(mark)-width(label)-width(right)-2)
-		title = ansi.Truncate(title, room, "…")
-		line := colored(accentHi, false, mark) + colored(fgFaint, false, label) + colored(ink, false, title) +
-			strings.Repeat(" ", max(1, room-width(title)+1)) + colored(fgFaint, false, right)
+		title, tail, _, end := m.rowName("artist", fmt.Sprint(i), i == a.sel && focused, title, "", isExplicit, room)
+		line := colored(accentHi, false, mark) + colored(fgFaint, false, label) + colored(ink, false, title) + tail + end +
+			strings.Repeat(" ", max(1, room-width(title)-width(tail)-width(end)+1)) + colored(fgFaint, false, right)
 		if i == a.sel && focused {
 			line = lipgloss.NewStyle().Background(selBg).Render(pad(line, w))
 		}
@@ -178,28 +246,79 @@ func (m model) artistBody(a *artistView, w, h int) (lines []string, entries []in
 	if len(a.page.TopSongs) > 0 {
 		heading("Top Songs")
 		for n, t := range a.page.TopSongs {
-			row(fmt.Sprintf("%2d  ", n+1), t.Title, fmtTime(t.Duration))
+			row(fmt.Sprintf("%2d  ", n+1), t.Title, t.Explicit, fmtTime(t.Duration))
 		}
 	}
 	if len(a.page.Albums) > 0 {
 		heading("Albums")
-		for _, t := range a.page.Albums {
-			row("", t.Title, t.Album) // Album is the release year here
+		artRows := albumArtRows(h)
+		for n, t := range a.page.Albums {
+			if n > 0 {
+				lines = append(lines, "")
+			}
+			chosen := i == a.sel
+			room := max(1, w-artRows*2-4)
+			for r := range artRows {
+				before, text, ink := "  ", "", fgDim
+				switch r {
+				case artRows/2 - 1:
+					text = t.Title
+					if chosen {
+						before, ink = colored(accentHi, false, "▸ "), fgBright
+					}
+				case artRows / 2:
+					text, ink = t.Album, fgFaint // Album is the release year here
+				}
+				name := colored(ink, false, ansi.Truncate(text, room, "…"))
+				if r == artRows/2-1 { // the title's row
+					title, tail, _, end := m.rowName("artist", fmt.Sprint(n, t.ID), chosen && focused, text, "", t.Explicit, room)
+					name = colored(ink, false, title) + tail + end
+				}
+				after := "  " + name
+				if chosen && focused && text != "" {
+					after = "  " + lipgloss.NewStyle().Background(selBg).Render(pad(name, room))
+				}
+				add("", i)
+				covers[len(lines)-1] = coverLine{n, r, before, after}
+			}
+			i++
 		}
 	}
 	for len(entries) < len(lines) {
 		entries = append(entries, -1)
 	}
-	return lines, entries
+	return lines, entries, covers
 }
 
 // artistWindow is the rows of the page on screen: it scrolls as far as it takes
-// to keep the selection a couple of lines above the bottom edge.
+// to keep the whole selection a couple of lines above the bottom edge.
 func (m model) artistWindow(a *artistView, w, rows int) ([]string, []int) {
-	lines, entries := m.artistBody(a, w, rows)
-	at := max(0, slices.Index(entries, a.sel))
+	lines, entries, covers := m.artistBody(a, w, rows)
+	at := 0
+	for i, e := range entries {
+		if e == a.sel {
+			at = i
+		}
+	}
 	start := max(0, min(at-max(0, rows-3), len(lines)-rows))
 	end := min(len(lines), start+rows)
+
+	artRows, drawn := albumArtRows(rows), map[int][]string{}
+	for i := start; i < end; i++ {
+		c, ok := covers[i]
+		if !ok {
+			continue
+		}
+		art := drawn[c.album]
+		if art == nil {
+			art = placeholderTile(artRows*2, artRows)
+			if img := a.covers[a.page.Albums[c.album].ID]; img != nil {
+				art = m.cover(img, artRows*2, artRows)
+			}
+			drawn[c.album] = art
+		}
+		lines[i] = c.before + art[c.row] + c.after
+	}
 	return lines[start:end], entries[start:end]
 }
 

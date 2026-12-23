@@ -20,6 +20,8 @@ const (
 	kindInt
 	kindLanguage
 	kindCountry
+	kindTab
+	kindSeconds
 )
 
 // configSetting is one setting amtui reads. def is what a wrong value of a
@@ -37,11 +39,14 @@ var configKeys = map[string]configSetting{
 	"theme.fg_bright": {kind: kindColor}, "theme.fg_dim": {kind: kindColor}, "theme.fg_faint": {kind: kindColor},
 	"theme.border_dim": {kind: kindColor}, "theme.sel_bg": {kind: kindColor},
 	"visualizer.peaks": {kindBool, "true"}, "visualizer.pulse": {kindBool, "true"},
-	"apple.country":     {kindCountry, "auto"},
-	"apple.language":    {kindLanguage, defaultLanguage},
-	"browser.headless":  {kindBool, "true"},
-	"playback.autoplay": {kindBool, "false"},
-	"artwork.enabled":   {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
+	"apple.country":         {kindCountry, "auto"},
+	"apple.language":        {kindLanguage, defaultLanguage},
+	"browser.headless":      {kindBool, "true"},
+	"playback.autoplay":     {kindBool, "false"},
+	"playback.seek_seconds": {kindSeconds, "5"},
+	"ui.start_tab":          {kindTab, "player"},
+	"ui.scroll_titles":      {kindBool, "true"}, "ui.confirm_quit": {kindBool, "true"},
+	"artwork.enabled": {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
 	"artwork.min_lyrics_width": {kindInt, "30"},
 	"lastfm.api_key":           {kind: kindString}, "lastfm.api_secret": {kind: kindString},
 }
@@ -119,6 +124,13 @@ func loadConfigMistakes() []configMistake {
 }
 
 func configProblem(key, value string) string {
+	// genres are not a fixed set, so these keys are not in configKeys
+	if strings.HasPrefix(key, genreSection) {
+		if presetNamed(value) == nil {
+			return "unknown preset, using the built-in one"
+		}
+		return ""
+	}
 	setting, known := configKeys[key]
 	if !known {
 		if section, _, ok := strings.Cut(key, "."); ok {
@@ -146,6 +158,14 @@ func configProblem(key, value string) string {
 	case kindCountry:
 		if value != "" && value != "auto" && !countryCode.MatchString(value) {
 			return "not auto or a two-letter country like us, using " + setting.def
+		}
+	case kindTab:
+		if value != "" && !strings.EqualFold(value, "player") && !strings.EqualFold(value, startLibrary) {
+			return "not player or library, using " + setting.def
+		}
+	case kindSeconds:
+		if n, err := strconv.Atoi(value); err != nil || n <= 0 {
+			return "not a number of seconds above 0, using " + setting.def
 		}
 	case kindInt:
 		if _, err := strconv.Atoi(value); err != nil {

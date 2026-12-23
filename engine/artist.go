@@ -46,12 +46,13 @@ const artistJS = `(async (id) => {
     songs: (view('top-songs').data || []).filter((s) => s.attributes && s.attributes.playParams).map((s) => ({
       id: String(s.id), kind: 'song', title: s.attributes.name || '',
       artist: s.attributes.artistName || '', album: s.attributes.albumName || '',
-      durMs: s.attributes.durationInMillis || 0, art: artUrl(s),
+      durMs: s.attributes.durationInMillis || 0, art: artUrl(s), rating: s.attributes.contentRating || '',
     })),
     albums: albums.map((a) => ({
       id: String(a.id), kind: 'album', title: a.attributes.name || '',
       artist: a.attributes.artistName || '',
       album: String(a.attributes.releaseDate || '').slice(0, 4), art: artUrl(a),
+      rating: a.attributes.contentRating || '',
     })),
   });
 })(%s)`

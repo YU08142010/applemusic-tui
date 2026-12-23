@@ -117,7 +117,7 @@ func scanConfig(r io.Reader, set func(key, value string, line int, text string))
 			section = strings.TrimSpace(line[1 : len(line)-1])
 		default:
 			k, v, ok := strings.Cut(line, "=")
-			k = strings.TrimSpace(k)
+			k = strings.Trim(strings.TrimSpace(k), `"`)
 			if !ok || k == "" {
 				set("", "", n, line)
 				continue

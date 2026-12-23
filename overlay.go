@@ -140,14 +140,20 @@ func (m model) searchDropdown() string {
 		start := m.searchStart()
 		for i := start; i < min(start+m.searchRows(), len(list)); i++ {
 			tr := list[i]
-			line := faint.Render(fmt.Sprintf(" %-10s", kindNames[tr.Kind])) + dim.Render(tr.Title)
+			kind := fmt.Sprintf(" %-10s", kindNames[tr.Kind])
+			by, dur := "", ""
 			if tr.Artist != "" && tr.Kind != "artist" {
-				line += faint.Render(" — " + tr.Artist)
+				by = " — " + tr.Artist
 			}
 			if tr.Duration > 0 {
-				line += faint.Render("  " + fmtTime(tr.Duration))
+				dur = "  " + fmtTime(tr.Duration)
 			}
-			if !m.sInput && i == m.sSel {
+			// one cell is kept for the mark of the chosen row
+			selected := !m.sInput && i == m.sSel
+			title, mark, by, end := m.rowName("search", fmt.Sprint(i, tr.ID), selected,
+				tr.Title, by, tr.Explicit, iw-1-width(kind)-width(dur))
+			line := faint.Render(kind) + dim.Render(title) + mark + faint.Render(by) + end + faint.Render(dur)
+			if selected {
 				line = lipgloss.NewStyle().Background(selBg).Render(pad(pink.Render(" ")+line, iw))
 			}
 			lines = append(lines, line)

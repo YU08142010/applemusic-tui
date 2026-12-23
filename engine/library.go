@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -19,7 +20,8 @@ type LibraryItem struct {
 	Artists []string // library artist ids, songs only
 	Disc    int      // place on the album, 0 where there is none
 	Number  int
-	Year    int // of release, 0 where unknown
+	Year    int    // of release, 0 where unknown
+	Group   string // the recommendation it came under, "" elsewhere
 }
 
 // libraryTimeout covers all the pages of one list.
@@ -29,8 +31,12 @@ var librarySections = map[string]string{
 	"playlists": "playlist", "artists": "artist", "albums": "album", "songs": "song",
 }
 
-// LibrarySection returns everything under playlists, artists, albums or songs.
+// LibrarySection returns everything under playlists, artists, albums or songs,
+// or Apple's recommendations ("made").
 func (e *Engine) LibrarySection(section string) ([]LibraryItem, error) {
+	if section == "made" {
+		return e.readItems(madeJS, "")
+	}
 	kind, ok := librarySections[section]
 	if !ok {
 		return nil, fmt.Errorf("unknown library section %q", section)
@@ -42,10 +48,20 @@ func (e *Engine) LibrarySection(section string) ([]LibraryItem, error) {
 	return e.libraryItems(jsStr("/v1/me/library/"+section), params, kind)
 }
 
-// LibraryTracks returns the songs of a library album or playlist, in its order.
+// isCatalogID tells Apple's own lists from the library's copies, whose ids
+// start with "l." or "p.".
+func isCatalogID(id string) bool {
+	return strings.HasPrefix(id, "pl.") || (id != "" && strings.Trim(id, "0123456789") == "")
+}
+
+// LibraryTracks returns the songs of an album or playlist shown in the Library
+// tab, in its order. What Apple recommends is in the catalog, not the library.
 func (e *Engine) LibraryTracks(kind, id string) ([]LibraryItem, error) {
 	if kind != "album" && kind != "playlist" {
 		return nil, fmt.Errorf("no tracks for kind %q", kind)
+	}
+	if isCatalogID(id) {
+		return e.CatalogTracks(kind, id)
 	}
 	return e.libraryItems(jsStr("/v1/me/library/"+kind+"s/"+id+"/tracks"), "{}", "song")
 }
@@ -144,7 +160,7 @@ const libraryPagesJS = `(async () => {
     return {
       id: String(x.id),
       title: a.name || '', artist: a.artistName || a.curatorName || '',
-      album: a.albumName || '', durMs: a.durationInMillis || 0,
+      album: a.albumName || '', durMs: a.durationInMillis || 0, rating: a.contentRating || '',
       artists: ((artists && artists.data) || []).map((r) => String(r.id)),
       art: (a.artwork && a.artwork.url) || '',
       disc: a.discNumber || 0, number: a.trackNumber || 0,
@@ -153,12 +169,51 @@ const libraryPagesJS = `(async () => {
   }) });
 })()`
 
+// madeJS reads the recommendations, keeping only the albums and playlists,
+// which the app can open.
+const madeJS = `(async () => {
+  const mk = MusicKit.getInstance();
+  const get = async (path, params) => {
+    const r = await mk.api.music(path, params);
+    const body = (r && r.data) || {};
+    const bad = (body.errors || (r && r.errors) || [])[0];
+    if (bad) throw new Error(bad.detail || bad.messageForDisplay || bad.title || 'request failed');
+    return body;
+  };
+  const items = [];
+  const take = (x, group) => {
+    const kind = { albums: 'album', playlists: 'playlist' }[String(x.type).replace('library-', '')];
+    const a = x.attributes;
+    if (!kind || !a) return;
+    items.push({
+      id: String(x.id), kind, group, title: a.name || '', artist: a.artistName || a.curatorName || '',
+      rating: a.contentRating || '', art: (a.artwork && a.artwork.url) || '',
+      year: parseInt(a.releaseDate, 10) || 0,
+    });
+  };
+  try {
+    const b = await get('/v1/me/recommendations', { limit: 30 });
+    for (const g of b.data || []) {
+      const title = ((g.attributes || {}).title || {}).stringForDisplay || '';
+      ((((g.relationships || {}).contents) || {}).data || []).forEach((x) => take(x, title));
+    }
+  } catch (e) {
+    return JSON.stringify({ err: (e && e.message) || String(e) });
+  }
+  return JSON.stringify({ items });
+})()`
+
 // libraryItems reads every page of a list. path is a JavaScript expression.
 func (e *Engine) libraryItems(path, params, kind string) ([]LibraryItem, error) {
+	return e.readItems(fmt.Sprintf(libraryPagesJS, path, params), kind)
+}
+
+// readItems runs a script answering with items, all of this kind unless it is
+// "" and they say for themselves.
+func (e *Engine) readItems(js, kind string) ([]LibraryItem, error) {
 	tctx, cancel := context.WithTimeout(e.ctx, libraryTimeout)
 	defer cancel()
 	var raw string
-	js := fmt.Sprintf(libraryPagesJS, path, params)
 	if err := chromedp.Run(tctx, chromedp.Evaluate(js, &raw, awaitPromise)); err != nil {
 		return nil, err
 	}
@@ -169,6 +224,7 @@ func (e *Engine) libraryItems(path, params, kind string) ([]LibraryItem, error) 
 			Disc    int      `json:"disc"`
 			Number  int      `json:"number"`
 			Year    int      `json:"year"`
+			Group   string   `json:"group"`
 		} `json:"items"`
 		Err string `json:"err"`
 	}
@@ -180,8 +236,10 @@ func (e *Engine) libraryItems(path, params, kind string) ([]LibraryItem, error) 
 	}
 	out := make([]LibraryItem, len(res.Items))
 	for i, it := range res.Items {
-		it.Kind = kind
-		out[i] = LibraryItem{Track: it.track(), Artists: it.Artists, Disc: it.Disc, Number: it.Number, Year: it.Year}
+		if kind != "" {
+			it.Kind = kind
+		}
+		out[i] = LibraryItem{Track: it.track(), Artists: it.Artists, Disc: it.Disc, Number: it.Number, Year: it.Year, Group: it.Group}
 	}
 	return out, nil
 }

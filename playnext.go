@@ -135,7 +135,7 @@ func (m model) addChosen(last bool) (model, tea.Cmd) {
 	}
 	i := l.cursorAt()
 	if i < 0 { // on the buttons: the whole of what is open
-		return m.addToQueue(last, l.whole(), songIDs(list), nil)
+		return m.addToQueue(last, l.whole(), songIDs(l.all()), nil)
 	}
 	if list[i].Kind == "artist" {
 		return m, nil

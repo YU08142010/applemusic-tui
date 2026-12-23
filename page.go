@@ -12,8 +12,12 @@ import (
 
 type pageMsg libraryTracksMsg
 
-// pageHints are for the songs opened from search.
-const pageHints = "↑↓ select · ↵ play · A next · esc close · ? keys "
+// pageHints are for the songs opened from search; an artist's top songs have no
+// filter.
+const (
+	pageHints     = "↑↓ select · ↵ play · f filter · A next · esc close · ? keys "
+	topSongsHints = "↑↓ select · ↵ play · A next · esc close · ? keys "
+)
 
 // openPage opens the album or playlist on the right and reads its songs.
 func (m model) openPage(e engine.Track) (model, tea.Cmd) {
@@ -54,13 +58,21 @@ func (m *model) closeTop() {
 func (m *model) moveRight(step int) {
 	if m.page.open {
 		m.page.move(step)
-	} else if m.artist != nil {
-		m.artist.move(step)
+	} else if a := m.artist; a != nil {
+		// MORE stands above the first row, when there is more to read
+		switch {
+		case step < 0 && a.sel+step < 0 && m.moreBio():
+			a.sel = moreRow
+		case step > 0 && a.sel == moreRow:
+			a.sel = 0
+		case a.sel != moreRow:
+			a.move(step)
+		}
 	}
 }
 
 // pageHasKeys is whether the panel keys go to the right rather than the left.
-func (m model) pageHasKeys() bool { return m.rightOpen() && !m.pageLeft && !m.eqOpen }
+func (m model) pageHasKeys() bool { return m.rightOpen() && !m.pageLeft }
 
 func (m model) rightEnter() (tea.Model, tea.Cmd) {
 	if m.page.open {
@@ -72,6 +84,10 @@ func (m model) rightEnter() (tea.Model, tea.Cmd) {
 // artistEnter opens the chosen album, or queues the top songs and starts at the
 // chosen one.
 func (m model) artistEnter() (tea.Model, tea.Cmd) {
+	if m.artist.sel == moreRow {
+		m.bioOpen, m.bioScroll = true, 0
+		return m, nil
+	}
 	t, ok := m.artist.chosen()
 	switch {
 	case !ok:
@@ -89,9 +105,11 @@ func (m model) artistEnter() (tea.Model, tea.Cmd) {
 func (m model) rightHints() string {
 	switch {
 	case m.page.open && m.artist != nil:
-		return "↑↓ select · ↵ play · A next · esc back · ? keys "
+		return "↑↓ select · ↵ play · f filter · A next · esc back · ? keys "
 	case !m.playsOnEnter():
 		return "↑↓ select · ↵ open · esc close · ? keys "
+	case !m.page.open:
+		return topSongsHints
 	}
 	return pageHints
 }
@@ -131,13 +149,18 @@ func (m model) pageMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 			m.closeTop()
 		case row >= 0 && row < lay.queueRows():
 			if m.page.open {
-				window := m.visibleRows(m.page, false, lay.vw, lay.queueRows())
+				row, height, onList := m.page.filterClick(row, lay.queueRows())
+				if !onList {
+					m.pageLeft, m.focus = false, focusQueue
+					return m, nil
+				}
+				window := m.visibleRows(m.page, false, lay.vw, height)
 				if row >= len(window) || !m.page.clickList(window[row], msg.X-lay.leftW-1, lay.vw, m.st.Shuffle) {
 					return m, nil
 				}
 			} else {
 				_, entries := m.artistWindow(m.artist, lay.vw, lay.queueRows())
-				if row >= len(entries) || entries[row] < 0 {
+				if row >= len(entries) || entries[row] == -1 {
 					return m, nil
 				}
 				m.artist.sel = entries[row]

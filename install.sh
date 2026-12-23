@@ -6,6 +6,7 @@ PROGRAM=amtui
 PREFIX=
 PREFIX_WAS_SET=0
 CONFIGURE_PATH=1
+UNINSTALL=0
 START_MARKER="# >>> amtui installer >>>"
 END_MARKER="# <<< amtui installer <<<"
 
@@ -24,6 +25,7 @@ Build and install Apple Music TUI for the current user.
 Options:
   --prefix DIR  Install into DIR instead of ~/.local/bin
   --no-path     Do not modify the shell PATH configuration
+  --uninstall   Remove amtui and the PATH lines this script added
   -h, --help    Show this help
 
 Installed command:
@@ -79,6 +81,10 @@ while [ "$#" -gt 0 ]; do
 			CONFIGURE_PATH=0
 			shift
 			;;
+		--uninstall)
+			UNINSTALL=1
+			shift
+			;;
 		-h|--help)
 			usage
 			exit 0
@@ -95,10 +101,16 @@ if [ "$PREFIX_WAS_SET" -eq 0 ]; then
 	PREFIX=$HOME/.local/bin
 fi
 [ -n "$PREFIX" ] || die "--prefix requires a nonempty directory"
+# Relative to where the script was run from, not to the source checkout.
+case "$PREFIX" in
+	/*) ;;
+	.) PREFIX=$(pwd) ;;
+	*) PREFIX=$(pwd)/${PREFIX#./} ;;
+esac
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 cd "$SCRIPT_DIR"
-[ -f go.mod ] || die "run this script from the applemusicTUI source checkout"
+[ -f go.mod ] || die "run this script from the applemusic-tui source checkout"
 
 RESOLVED_CONFIG=
 
@@ -163,7 +175,22 @@ validate_path_config() {
 	fi
 }
 
-update_path_config() {
+# strip_managed_block prints a config without the managed block and the blank
+# lines that separate it from what comes before.
+strip_managed_block() {
+	awk -v start="$START_MARKER" -v end="$END_MARKER" '
+		$0 == start { managed = 1; blank = ""; next }
+		$0 == end   { managed = 0; next }
+		managed     { next }
+		/^[[:space:]]*$/ { blank = blank $0 "\n"; next }
+		{ printf "%s", blank; blank = ""; print }
+		END { printf "%s", blank }
+	' "$1"
+}
+
+# rewrite_config replaces a config with its contents minus the managed block,
+# plus a new block when one is given. The file keeps its permissions.
+rewrite_config() {
 	config_file=$1
 	path_block=$2
 	validate_path_config "$config_file"
@@ -179,34 +206,66 @@ update_path_config() {
 		die "cannot create a temporary shell config next to $edit_file"
 	fi
 	if [ -f "$edit_file" ]; then
-		if awk -v start="$START_MARKER" -v end="$END_MARKER" '
-			$0 == start { managed = 1; next }
-			$0 == end   { managed = 0; next }
-			!managed    { print }
-		' "$edit_file" >"$SHELL_TEMP"; then
-			:
-		else
+		strip_managed_block "$edit_file" >"$SHELL_TEMP" ||
 			die "cannot update shell config: $config_file"
-		fi
-	fi
-	shell_temp_has_content=0
-	if [ -s "$SHELL_TEMP" ]; then
-		shell_temp_has_content=1
-	fi
-	if {
-		if [ "$shell_temp_has_content" -eq 1 ]; then
-			printf '\n'
-		fi
-		printf '%s\n%s\n%s\n' "$START_MARKER" "$path_block" "$END_MARKER"
-	} >>"$SHELL_TEMP"; then
-		:
+		config_mode=$(stat -c %a "$edit_file") ||
+			die "cannot read the permissions of $config_file"
 	else
-		die "cannot write temporary shell config for $config_file"
+		config_mode='=rw' # what the umask gives a new file
 	fi
+	if [ -n "$path_block" ]; then
+		separator=
+		if [ -s "$SHELL_TEMP" ]; then
+			separator='\n'
+		fi
+		# shellcheck disable=SC2059
+		printf "$separator%s\n%s\n%s\n" "$START_MARKER" "$path_block" "$END_MARKER" >>"$SHELL_TEMP" ||
+			die "cannot write temporary shell config for $config_file"
+	fi
+	chmod "$config_mode" "$SHELL_TEMP" ||
+		die "cannot set the permissions of $config_file"
 	if mv -f "$SHELL_TEMP" "$edit_file"; then
 		SHELL_TEMP=
 	else
 		die "cannot replace shell config target: $edit_file"
+	fi
+}
+
+# managed_configs runs a command on every config this script could have written,
+# whatever shell it is run from now.
+managed_configs() {
+	[ -n "${HOME:-}" ] || return 0
+	for candidate in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.zshrc" "$HOME/.bashrc" \
+		"$HOME/.bash_profile" "$HOME/.profile" "$HOME/.config/fish/config.fish"; do
+		"$1" "$candidate"
+	done
+}
+
+remove_path_block() {
+	resolve_config_target "$1"
+	if [ -f "$RESOLVED_CONFIG" ] && grep -qxF "$START_MARKER" "$RESOLVED_CONFIG"; then
+		rewrite_config "$1" ''
+		printf 'PATH lines removed from %s\n' "$1"
+	fi
+}
+
+uninstall() {
+	preflight_destinations
+	if [ "$CONFIGURE_PATH" -eq 1 ]; then
+		managed_configs validate_path_config
+	fi
+	if [ -f "$PREFIX/$PROGRAM" ]; then
+		rm -f "$PREFIX/$PROGRAM" || die "cannot remove $PREFIX/$PROGRAM"
+		printf 'Removed %s\n' "$PREFIX/$PROGRAM"
+	else
+		printf 'Not installed: %s\n' "$PREFIX/$PROGRAM"
+	fi
+	if [ "$CONFIGURE_PATH" -eq 1 ]; then
+		managed_configs remove_path_block
+	fi
+	kept=${AMTUI_CONFIG_DIR:-${HOME:+$HOME/.config/amtui}}
+	if [ -n "$kept" ]; then
+		printf 'Kept %s (settings and your sign-in).\n' "$kept"
 	fi
 }
 
@@ -229,9 +288,14 @@ quote_shell_word() {
 	printf "'%s'" "$quoted_value"
 }
 
+chrome_found() {
+	{ [ -n "${AMTUI_CHROME:-}" ] && command -v "$AMTUI_CHROME" >/dev/null 2>&1; } ||
+		command -v google-chrome >/dev/null 2>&1 ||
+		command -v google-chrome-stable >/dev/null 2>&1
+}
+
 browser_found() {
-	command -v google-chrome >/dev/null 2>&1 ||
-		command -v google-chrome-stable >/dev/null 2>&1 ||
+	chrome_found ||
 		command -v chromium >/dev/null 2>&1 ||
 		command -v chromium-browser >/dev/null 2>&1
 }
@@ -294,6 +358,8 @@ install_chrome_linux() {
 
 ensure_browser() {
 	if browser_found; then
+		chrome_found ||
+			printf '\nWarning: only Chromium was found; full playback needs Widevine.\n' >&2
 		return
 	fi
 	printf '\nGoogle Chrome (or Chromium with Widevine) is required to run amtui.\n'
@@ -308,6 +374,11 @@ ensure_browser() {
 		warn_no_browser
 	fi
 }
+
+if [ "$UNINSTALL" -eq 1 ]; then
+	uninstall
+	exit 0
+fi
 
 CONFIG_FILE_1=
 CONFIG_BLOCK_1=
@@ -461,10 +532,10 @@ mv -f "$INSTALL_TEMP" "$PREFIX/$PROGRAM" ||
 INSTALL_TEMP=
 
 if [ -n "$CONFIG_FILE_1" ]; then
-	update_path_config "$CONFIG_FILE_1" "$CONFIG_BLOCK_1"
+	rewrite_config "$CONFIG_FILE_1" "$CONFIG_BLOCK_1"
 fi
 if [ -n "$CONFIG_FILE_2" ]; then
-	update_path_config "$CONFIG_FILE_2" "$CONFIG_BLOCK_2"
+	rewrite_config "$CONFIG_FILE_2" "$CONFIG_BLOCK_2"
 fi
 
 printf '\nInstalled:\n'

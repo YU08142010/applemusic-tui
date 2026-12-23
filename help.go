@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -29,7 +31,7 @@ func transportHints(focus int) string {
 }
 
 // libraryHints are for the panels of the Library tab.
-const libraryHints = "↑↓ select · ↵ open · A next · esc back · l player · ? keys "
+const libraryHints = "↑↓ select · ↵ open · f filter · A next · esc back · l player · ? keys "
 
 // fitHints picks the longest form that fits whole in the space left beside the
 // track title. Truncating instead would cut mid-word and, worse, silently.
@@ -66,6 +68,7 @@ var helpSections = []helpSection{
 		{"↵", "play / open"},
 		{"A / a", "play next / last"},
 		{"l", "player / library"},
+		{"f", "filter a list"},
 		{"esc", "back / close list"},
 	}},
 	{"IN SEARCH", []helpEntry{
@@ -85,29 +88,47 @@ var helpSections = []helpSection{
 	}},
 }
 
+// helpFor is helpSections with what the config changes.
+func (m model) helpFor() []helpSection {
+	step := int(m.seekStep().Seconds())
+	out := make([]helpSection, len(helpSections))
+	for i, s := range helpSections {
+		out[i] = helpSection{s.title, slices.Clone(s.entries)}
+		for j, e := range out[i].entries {
+			switch {
+			case e.keys == "← →":
+				out[i].entries[j].action = fmt.Sprintf("seek −%d s / +%d s", step, step)
+			case e.keys == "q" && m.quitAtOnce:
+				out[i].entries[j].action = "quit"
+			}
+		}
+	}
+	return out
+}
+
 // helpColumns splits the sections into two columns of roughly equal height. Two
 // columns are not a nicety here: one column is taller than the shortest
 // terminal the app agrees to draw in.
-func helpColumns() ([]helpSection, []helpSection) {
+func helpColumns(all []helpSection) ([]helpSection, []helpSection) {
 	total := 0
-	for _, s := range helpSections {
+	for _, s := range all {
 		total += len(s.entries) + 2
 	}
-	running, split := 0, len(helpSections)
-	for i, s := range helpSections {
+	running, split := 0, len(all)
+	for i, s := range all {
 		if running >= total/2 {
 			split = i
 			break
 		}
 		running += len(s.entries) + 2
 	}
-	return helpSections[:split], helpSections[split:]
+	return all[:split], all[split:]
 }
 
 // helpWidths measures the content so the columns fit it exactly, rather than
 // carrying magic numbers that quietly start truncating when an entry is added.
-func helpWidths() (keys, action int) {
-	for _, s := range helpSections {
+func helpWidths(all []helpSection) (keys, action int) {
+	for _, s := range all {
 		for _, e := range s.entries {
 			keys = max(keys, lipgloss.Width(e.keys))
 			action = max(action, lipgloss.Width(e.action))
@@ -138,13 +159,13 @@ func (m model) helpView() string {
 	faint := lipgloss.NewStyle().Foreground(fgFaint)
 	pink := lipgloss.NewStyle().Foreground(accentHi)
 
-	keyWidth, actionWidth := helpWidths()
+	keyWidth, actionWidth := helpWidths(m.helpFor())
 	colWidth := 2 + keyWidth + 2 + actionWidth
 	// Never wider than half the screen; pad truncates rather than letting the
 	// box push past the edge.
 	colWidth = min(colWidth, max(12, (m.w-6)/2-1))
 
-	left, right := helpColumns()
+	left, right := helpColumns(m.helpFor())
 	leftLines := renderHelpColumn(left, keyWidth, colWidth)
 	rightLines := renderHelpColumn(right, keyWidth, colWidth)
 

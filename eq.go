@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,15 +20,21 @@ type eqPreset struct {
 	gains [10]int
 }
 
-// eqPresets is cycled by the P key, in this order. Flat first so pressing P
-// from a custom mix always reaches "no EQ" within one lap.
+// eqPresets are what P lists, in this order.
 var eqPresets = []eqPreset{
 	{"Flat", [10]int{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+	{"Acoustic", [10]int{4, 4, 3, 1, 1, 1, 3, 3, 3, 2}},
 	{"Bass Boost", [10]int{6, 5, 4, 2, 0, 0, 0, 0, 0, 0}},
+	{"Bass Reducer", [10]int{-6, -5, -4, -2, 0, 0, 0, 0, 0, 0}},
+	{"Classical", [10]int{4, 3, 2, 2, -1, -1, 0, 2, 3, 3}},
+	{"Electronic", [10]int{4, 4, 1, 0, -2, 2, 1, 1, 4, 5}},
+	{"Hip-Hop", [10]int{5, 4, 1, 3, -1, -1, 1, -1, 2, 3}},
+	{"Jazz", [10]int{4, 3, 1, 2, -2, -2, 0, 1, 3, 4}},
+	{"Loudness", [10]int{5, 4, 2, 0, -1, -1, 0, 2, 4, 5}},
+	{"Pop", [10]int{-1, -1, 0, 2, 4, 4, 2, 0, -1, -1}},
+	{"Rock", [10]int{4, 3, 2, 0, -1, -1, 1, 3, 4, 4}},
 	{"Treble Boost", [10]int{0, 0, 0, 0, 0, 1, 2, 4, 5, 6}},
 	{"Vocal", [10]int{-2, -2, -1, 1, 3, 4, 3, 1, 0, -1}},
-	{"Loudness", [10]int{5, 4, 2, 0, -1, -1, 0, 2, 4, 5}},
-	{"Rock", [10]int{4, 3, 2, 0, -1, -1, 1, 3, 4, 4}},
 }
 
 // eqPresetName matches gains against the named presets; anything else is
@@ -41,23 +48,12 @@ func eqPresetName(gains [10]int) string {
 	return "Custom"
 }
 
-// nextEQPreset cycles to the next preset in eqPresets. A Custom mix restarts
-// the cycle at Flat rather than guessing which preset is "nearest".
-func nextEQPreset(gains [10]int) [10]int {
-	for i, p := range eqPresets {
-		if p.gains == gains {
-			return eqPresets[(i+1)%len(eqPresets)].gains
-		}
-	}
-	return eqPresets[0].gains
-}
-
 func eqIsFlat(gains [10]int) bool { return gains == eqPresets[0].gains }
 
 func clampEQGain(v int) int { return min(max(v, -12), 12) }
 
-// The EQ gains live in their own one-line file, same reasoning as the
-// visualizer mode: writing it back must never clobber config.toml.
+// The EQ lives in its own small file, same reasoning as the visualizer mode:
+// writing it back must never clobber config.toml.
 func eqFile() string {
 	d := configDir()
 	if d == "" {
@@ -66,44 +62,67 @@ func eqFile() string {
 	return filepath.Join(d, "eq")
 }
 
-func loadEQGains() [10]int {
-	var gains [10]int
+// eqSaved is what the file holds: the gains in use, the mix last made by hand,
+// and whether the equalizer is switched off.
+type eqSaved struct {
+	gains, custom [10]int
+	off, auto     bool
+}
+
+// loadEQ reads the gains, then the custom ones, then "off". A file from before
+// there was a custom slot has the gains alone.
+func loadEQ() eqSaved {
+	var s eqSaved
 	p := eqFile()
 	if p == "" {
-		return gains
+		return s
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return gains
+		return s
 	}
 	fields := strings.Fields(string(b))
-	if len(fields) < 10 {
-		return [10]int{} // corrupt/short file — flat is the safe fallback
-	}
-	for i := 0; i < 10; i++ {
-		v, err := strconv.Atoi(fields[i])
-		if err != nil {
-			return [10]int{}
+	read := func(into *[10]int) bool {
+		if len(fields) < 10 {
+			return false
 		}
-		gains[i] = clampEQGain(v)
+		for i := range into {
+			v, err := strconv.Atoi(fields[i])
+			if err != nil {
+				return false
+			}
+			into[i] = clampEQGain(v)
+		}
+		fields = fields[10:]
+		return true
 	}
-	return gains
+	if !read(&s.gains) {
+		return eqSaved{} // corrupt/short file: flat is the safe fallback
+	}
+	if !read(&s.custom) && eqPresetName(s.gains) == "Custom" {
+		s.custom = s.gains
+	}
+	s.off, s.auto = slices.Contains(fields, "off"), slices.Contains(fields, "auto")
+	return s
 }
 
-// saveEQGains is best-effort: a read-only config dir must not break the UI.
-func saveEQGains(gains [10]int) {
+// saveEQ is best-effort: a read-only config dir must not break the UI.
+func saveEQ(s eqSaved) {
 	p := eqFile()
-	if p == "" {
+	if p == "" || os.MkdirAll(filepath.Dir(p), 0o755) != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
+	line := func(gains [10]int) string {
+		return strings.Trim(fmt.Sprint(gains), "[]") + "\n"
 	}
-	parts := make([]string, len(gains))
-	for i, g := range gains {
-		parts[i] = strconv.Itoa(g)
+	out := line(s.gains) + line(s.custom)
+	if s.off {
+		out += "off\n"
 	}
-	_ = os.WriteFile(p, []byte(strings.Join(parts, " ")+"\n"), 0o644)
+	if s.auto {
+		out += "auto\n"
+	}
+	_ = os.WriteFile(p, []byte(out), 0o644)
 }
 
 // eqBandLabel is the short per-column label in the EQ panel's body: "32",
@@ -137,13 +156,21 @@ func eqGainLabel(g int) string {
 }
 
 // eqTitle matches the visualizer's "VISUALIZER · LIVE · PIPEWIRE" style.
-func eqTitle(gains [10]int, sel int) string {
-	return fmt.Sprintf("EQUALIZER · %s · %s %s",
-		strings.ToUpper(eqPresetName(gains)), eqBandFreqLabel(sel), eqGainLabel(gains[sel]))
+func eqTitle(gains [10]int, sel int, off, auto bool) string {
+	state := "ON"
+	if off {
+		state = "OFF"
+	}
+	name := eqPresetName(gains)
+	if auto {
+		name = autoName + " (" + name + ")"
+	}
+	return fmt.Sprintf("EQUALIZER · %s · %s · %s %s",
+		strings.ToUpper(name), state, eqBandFreqLabel(sel), eqGainLabel(gains[sel]))
 }
 
 // eqHints replaces the transport bar's hint line while the EQ panel is shown.
-const eqHints = "←→ band · ↑↓ gain · P preset · 0 flat · esc close "
+const eqHints = "←→ band · ↑↓ gain · P presets · b on/off · 0 flat · esc close "
 
 // eqBarHeight maps a ±12 dB gain onto the same row-height units vizPanel's
 // bar logic expects: z is the row the 0 dB line sits on (half the bar area),
@@ -222,17 +249,43 @@ func eqBarRow(w, colW int, heights [10]float64, level float64, barRows int, isRe
 	return pad(" "+row.String(), w)
 }
 
+// eqShape is how the panel is divided: the width of a column, the rows of bars,
+// and whether there is room for the gains under the labels.
+func eqShape(w, h int) (colW, barRows int, gains bool) {
+	total := max(1, h-1)
+	colW = max(2, (w-1)/10-1)
+	gains = total >= 4 && colW >= 3
+	barRows = total - 1
+	if gains {
+		barRows--
+	}
+	return colW, barRows, gains
+}
+
+func eqGainRow(w, colW int, gains [10]int, sel int) string {
+	var row strings.Builder
+	for i, g := range gains {
+		s := strconv.Itoa(g)
+		if g > 0 {
+			s = "+" + s
+		}
+		ink := fgFaint
+		if i == sel {
+			ink = accentHi
+		}
+		row.WriteString(colored(ink, false, centerInWidth(s, colW)) + " ")
+	}
+	return pad(" "+row.String(), w)
+}
+
 // eqPanel fills the same w×(h-1) body the visualizer normally occupies: a
-// grid of 10 bars, one per band, growing from a half-height 0 dB line, with a
-// label row (selected band bracketed) along the bottom.
+// grid of 10 bars, one per band, growing from a half-height 0 dB line, with the
+// labels (selected band bracketed) and gains along the bottom.
 func eqPanel(w, h int, gains [10]int, sel int) string {
-	totalRows := max(1, h-1)
-	colW := max(2, (w-1)/10-1)
-	if totalRows == 1 {
+	colW, barRows, showGains := eqShape(w, h)
+	if barRows == 0 {
 		return eqLabelRow(w, colW, sel)
 	}
-
-	barRows := totalRows - 1
 	z := barRows / 2
 	refLine := barRows - z - 1
 	var heights [10]float64
@@ -247,5 +300,8 @@ func eqPanel(w, h int, gains [10]int, sel int) string {
 		b.WriteString("\n")
 	}
 	b.WriteString(eqLabelRow(w, colW, sel))
+	if showGains {
+		b.WriteString("\n" + eqGainRow(w, colW, gains, sel))
+	}
 	return b.String()
 }

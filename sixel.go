@@ -19,7 +19,8 @@ import (
 )
 
 // placeholderBase starts a private-use plane; one rune per cover row on screen.
-const placeholderBase = 0xF0000
+// The plane is one the Nerd Fonts leave empty: the explicit mark is U+F0B0C.
+const placeholderBase = 0x100000
 
 func isPlaceholder(r rune) bool { return r >= placeholderBase && r <= placeholderBase+0xFFFD }
 

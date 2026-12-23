@@ -17,6 +17,11 @@
 # border_dim = "#3A3A3C"
 # sel_bg     = "#2C2C2E"
 
+[ui]
+start_tab = "player"    # the tab shown at start: "player" or "library"
+scroll_titles = true    # false cuts long names with "…" instead of scrolling
+confirm_quit = true     # false makes "q" quit without asking
+
 [visualizer]
 peaks = true   # falling peak markers above the spectrum bars
 pulse = true   # accent brightness pulses with the bass
@@ -54,6 +59,8 @@ headless = true
 # true lets Apple Music append recommended tracks when the queue runs out (the
 # web player's autoplay). Off by default: a playlist plays only its own tracks.
 autoplay = false
+# How far the left and right arrows seek.
+seek_seconds = 5
 
 [artwork]
 enabled = true
@@ -62,3 +69,10 @@ enabled = true
 mosaic = false
 # Hide the cover when fewer than this many columns would be left for lyrics.
 min_lyrics_width = 30
+
+# The "Auto" equalizer preset picks by genre. Lines here add to or replace the
+# built-in choices: a genre as Apple names it in English, and a preset (Flat,
+# Acoustic, Bass Boost, Bass Reducer, Classical, Electronic, Hip-Hop, Jazz,
+# Loudness, Pop, Rock, Treble Boost or Vocal).
+# [equalizer.genres]
+# "Anime" = "Pop"

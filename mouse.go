@@ -77,6 +77,24 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.eqPick != nil {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.eqListMouse(msg)
+	}
+	if m.bioOpen && m.artist != nil {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.bioMouse(msg)
+	}
+	if m.eqOpen {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.eqMouse(msg)
+	}
 	if m.goMenu != nil {
 		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
 			return m, nil
@@ -92,7 +110,6 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 		switch m.tabAt(msg.X, msg.Y) {
 		case tabSearch:
-			m.eqOpen = false
 			if m.searchOpen {
 				m.sInput = true
 				return m, nil
@@ -113,7 +130,7 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	lay := m.layout()
 	inQueue := msg.X < lay.leftW && msg.Y >= lay.queueTop() &&
 		msg.Y < lay.queueTop()+lay.queueRows()
-	if m.rightOpen() && !m.eqOpen && msg.X >= lay.leftW && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
+	if m.rightOpen() && msg.X >= lay.leftW && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
 		if msg.Action != tea.MouseActionPress {
 			return m, nil
 		}
@@ -122,7 +139,7 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if inQueue && msg.Action == tea.MouseActionPress && !m.lib.open {
 		m.pageLeft = true // the pointer on the queue takes the keys back
 	}
-	if m.lib.open && !m.eqOpen && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
+	if m.lib.open && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
 		if msg.Action != tea.MouseActionPress {
 			return m, nil
 		}

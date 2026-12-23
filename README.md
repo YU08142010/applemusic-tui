@@ -31,8 +31,16 @@ player through MusicKit:
   playlists, and it finds a song by a line of its lyrics.
 - **Library** — a second tab with your playlists, artists, albums and songs.
   Artists, albums and songs are sorted by name under A–Z, `#` and 日本語 headers.
+  It also has Apple's Made for You, and `f` filters the list
+  shown by title or artist, as it does in an album or playlist opened from search
+  or an artist's page.
 - **Artist pages** — an artist found by search has a page with a photo, a short
-  biography, top songs and albums.
+  biography, top songs and albums with their covers. `MORE` pops up the whole
+  biography.
+- **Long names** — scroll in the transport bar and on the selected and playing
+  rows.
+- **Explicit marks** — explicit songs and albums carry a boxed `E` (a Nerd Font
+  glyph).
 - **Queue** — says what it was made from, with what is playing, what you chose
   to play next and the rest kept apart. Jump to any track, append to it, or play
   a song, album or playlist next. Replacing the queue while songs are waiting to
@@ -60,7 +68,10 @@ player through MusicKit:
 - **Transport** — play/pause, next/prev, seek, system volume, shuffle, repeat, and a
   progress bar.
 - **10-band equalizer** — real Web Audio filters on the playback chain, `Q` to
-  swap the visualizer for it, presets cycled with `P`, gains persisted across
+  pop it up over the screen. `P` lists the presets and your own mix; `Auto`
+  picks the preset for the genre of each song, `b`
+  switches it off and on to compare, and a click or the wheel sets a band. The
+  volume is pulled down as far as the boosts need, and everything is kept across
   runs.
 - **Safe sign-in** — you log in inside a real browser window; your Apple ID
   credentials never touch the terminal.
@@ -111,7 +122,11 @@ cd applemusic-tui
 The script builds from source and installs `amtui` into `~/.local/bin`, adding
 it to PATH for zsh / bash / fish. `--prefix DIR` installs elsewhere, `--no-path` leaves your
 shell config alone. If Chrome is missing, the installer offers to install it
-(the official `.deb` or the AUR).
+(the official `.deb` or the AUR). `AMTUI_CHROME` counts as a browser too.
+
+`./install.sh --uninstall` removes `amtui` and the PATH lines the installer
+added (give the same `--prefix` if you used one). `~/.config/amtui`, with your
+settings and sign-in, is kept.
 
 Prefer doing it by hand? `go build -o amtui .` works too.
 
@@ -321,11 +336,25 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 
 ## Configuration
 
+`config.toml` in the config directory can set the tab shown at start
+(`[ui] start_tab`), stop long names scrolling (`scroll_titles`), quit without
+asking (`confirm_quit`), change how far the arrows seek
+(`[playback] seek_seconds`) and choose the `Auto` equalizer preset for a genre
+(`[equalizer.genres]`). See
+[`docs/config.example.toml`](docs/config.example.toml).
+
 | Environment variable | Effect |
 | --- | --- |
 | `AMTUI_CHROME` | Path to the Chrome/Chromium binary (overrides auto-detection) |
 | `AMTUI_CONFIG_DIR` | Config directory (default `~/.config/amtui`) |
 | `AMTUI_DEBUG` | Run the browser visibly, with verbose logging |
+
+## Development
+
+Changes are made by talking them over with Claude Code in the main session. It
+summarizes the instructions and hands the implementation to a fork or a
+subagent, whichever it chooses, so the conversation can go on while the work is
+done. The main session then does the final check of that work.
 
 ## License
 
