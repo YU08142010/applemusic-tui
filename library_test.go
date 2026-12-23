@@ -60,9 +60,9 @@ func feed(m model, msg tea.Msg) model {
 func libModel(t *testing.T, w, h int) model {
 	m := mouseModel(w, h, 5)
 	m.eng = &engine.Engine{}
-	m, cmd := typeKeys(t, m, "l")
+	m, cmd := typeKeys(t, m, "2")
 	if !m.lib.open || cmd == nil {
-		t.Fatal("l should open the Library tab and load it")
+		t.Fatal("2 should open the Library tab and load it")
 	}
 	songs := libItems("song", "Zebra", "apple", "The Ringer", "1979", "りんご", "Bad Guy", "Éclair")
 	songs[5].Artists = []string{"artist-Billie Eilish"}
@@ -146,9 +146,9 @@ func TestLibraryMenuAndListNavigation(t *testing.T) {
 	if m.lib.level != levelMenu {
 		t.Fatalf("second esc: level %d", m.lib.level)
 	}
-	m, _ = typeKeys(t, m, "l")
+	m, _ = typeKeys(t, m, "1")
 	if m.lib.open || !strings.Contains(m.View(), "QUEUE") {
-		t.Fatal("l should return to the Player tab")
+		t.Fatal("1 should return to the Player tab")
 	}
 }
 
@@ -212,6 +212,12 @@ func TestTabTogglesBetweenContentAndTransport(t *testing.T) {
 		m := mouseModel(100, 34, 5)
 		m.lib.open = open
 		m, _ = typeKeys(t, m, "tab")
+		if !open { // the lyrics stand between them
+			if m.focus != focusLyrics {
+				t.Fatalf("lyrics: focus %d", m.focus)
+			}
+			m, _ = typeKeys(t, m, "tab")
+		}
 		if m.focus != focusPlayer {
 			t.Fatalf("open=%v: focus %d", open, m.focus)
 		}

@@ -18,7 +18,7 @@ const (
 
 // configDialogOpen is false on a screen too small to show anything, where the
 // keys have to keep working.
-func (m model) configDialogOpen() bool { return len(m.mistakes) > 0 && !m.tooSmall() }
+func (m model) configDialogOpen() bool { return len(m.mistakes) > 0 && m.form == nil && !m.tooSmall() }
 
 func (m model) updateConfigDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -59,7 +59,7 @@ func (m model) configDialog() string {
 	for i := range lines {
 		lines[i] = pad(lines[i], configDialogWidth)
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+	return lipgloss.NewStyle().Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 

@@ -242,8 +242,30 @@ const moveJS = `(() => {
 // storeSections are the scripts for the lists that are not the library itself.
 // Each answers with { items }, as the library's own reads do.
 var storeSections = map[string]string{
-	"recent": `const b = await ask('/v1/me/recent/played', { limit: 10 });
-      for (const x of b.data || []) if (/albums|playlists/.test(x.type)) take(x, '');`,
+	// either half is shown if the other is refused
+	"recent": `const half = async (path, limit) => {
+        try { return (await ask(path, { limit })).data || []; } catch (e) { failed = e; return []; }
+      };
+      const seen = new Set();
+      for (const x of await half('/v1/me/recent/played/tracks', 30)) {
+        if (/songs/.test(x.type) && !seen.has(x.id)) { seen.add(x.id); take(x, 'Songs'); }
+      }
+      for (const x of await half('/v1/me/recent/played', 10)) if (/albums|playlists/.test(x.type)) take(x, 'Albums & Playlists');`,
+	// The year's summaries each wrap a song, album or artist, which may come as
+	// an id alone.
+	"replay": `const b = await ask('/v1/me/music-summaries', { 'filter[year]': 'latest', views: 'top-songs,top-albums,top-artists' });
+      const views = (((b.data || [])[0]) || {}).views || {};
+      for (const [view, rel, group] of [['top-songs', 'song', 'Songs'], ['top-albums', 'album', 'Albums'], ['top-artists', 'artist', 'Artists']]) {
+        const found = ((views[view] || {}).data || [])
+          .map((s) => ((((s.relationships || {})[rel]) || {}).data || [])[0]).filter(Boolean).slice(0, 50);
+        const bare = found.filter((x) => !x.attributes).map((x) => x.id);
+        const full = {};
+        if (bare.length) {
+          const r = await ask('/v1/catalog/' + sf + '/' + rel + 's', { ids: bare.join(',') });
+          for (const x of r.data || []) full[x.id] = x;
+        }
+        for (const x of found) take(x.attributes ? x : full[x.id] || x, group);
+      }`,
 	// either half is shown if the other is refused
 	"radio": `const half = async (group, path, params) => {
         try { return (await ask(path, params)).data || []; } catch (e) { failed = e; return []; }

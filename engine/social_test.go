@@ -107,7 +107,7 @@ func TestSongReads(t *testing.T) {
 func TestLibrarySectionsFromTheStore(t *testing.T) {
 	e, _ := social(t)
 	for section, want := range map[string]string{
-		"recent": "album:Old Album, playlist:Old Mix",
+		"recent": "Albums & Playlists/album:Old Album, Albums & Playlists/playlist:Old Mix",
 		"radio":  "Live/station:Apple Music 1, Recent/station:Old Station",
 		"charts": "Songs/song:Hit, Albums/album:Big Album, Playlists/playlist:Top 100",
 	} {

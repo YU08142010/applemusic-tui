@@ -91,6 +91,7 @@ type boxEdges struct{ top, left, right, bottom string }
 
 type boxKey struct {
 	profile termenv.Profile
+	corner  string // of the border style it is drawn with
 	w       int
 	border  lipgloss.Color
 }
@@ -98,9 +99,9 @@ type boxKey struct {
 var edges = memo[boxKey, boxEdges]{}
 
 func edgesFor(w int, border lipgloss.Color) boxEdges {
-	return edges.get(boxKey{lipgloss.ColorProfile(), w, border}, func() boxEdges {
+	return edges.get(boxKey{lipgloss.ColorProfile(), borderStyle.TopLeft, w, border}, func() boxEdges {
 		lines := strings.Split(lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).BorderForeground(border).
+			Border(borderStyle).BorderForeground(border).
 			Width(w).Render(""), "\n")
 		left, right, _ := strings.Cut(lines[1], strings.Repeat(" ", w))
 		return boxEdges{top: lines[0], left: left, right: right, bottom: lines[2]}
@@ -117,7 +118,7 @@ func box(content string, w, h int, border lipgloss.Color) string {
 		if widths[i] > w || strings.ContainsAny(line, "\r\t") {
 			// Wrapping is lipgloss's business.
 			return lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).BorderForeground(border).
+				Border(borderStyle).BorderForeground(border).
 				Width(w).Height(h).Render(content)
 		}
 	}

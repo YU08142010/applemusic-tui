@@ -19,6 +19,7 @@ var quitButtons = [2]string{"  Quit  ", " Cancel "}
 
 // quit shuts everything down and ends the program.
 func (m model) quit() (model, tea.Cmd) {
+	m.saveResume()
 	m.closeVisualizerAsync()
 	m.mpris.Close()
 	if m.eng != nil {
@@ -77,7 +78,7 @@ func dialog(question string, labels [2]string, sel int) string {
 	for i := range lines {
 		lines[i] = pad(lines[i], dialogWidth)
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+	return lipgloss.NewStyle().Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 

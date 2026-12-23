@@ -192,7 +192,7 @@ func TestAPageOnTheLibraryTab(t *testing.T) {
 	if got := click(m, x, y); got.page.open || got.lib.sec != secAlbums {
 		t.Errorf("page %t, section %d", got.page.open, got.lib.sec)
 	}
-	if got, _ := typeKeys(t, m, "l"); got.page.open || got.lib.open {
+	if got, _ := typeKeys(t, m, "1"); got.page.open || got.lib.open {
 		t.Error("switching tabs should close the page")
 	}
 }

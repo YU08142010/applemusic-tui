@@ -111,8 +111,23 @@ type model struct {
 	noteAt   float64 // m.t when the note was set; expires after 6s
 	eng      *engine.Engine
 	st       engine.State
-	focus    int // focusQueue or focusPlayer
-	selIdx   int
+	focus    int // focusQueue, focusPlayer or focusLyrics
+	// picking up where the last run left off
+	resume, restored bool
+	saved            resumeState
+	// the lyrics' line cursor, while the person is reading around
+	lyBrowse bool
+	lyCursor int
+	lyAt     float64
+
+	// from the config, see uiconfig.go
+	noQueue, noLyrics, noViz bool
+	noHints, noMouse         bool
+	remaining                bool // the time left, not the length
+	queueWidth, volumeBy     int
+	scrollStep               float64
+	coverGate                chan struct{} // how many chart covers are read at once
+	selIdx                   int
 
 	lib libraryView // the Library tab
 
@@ -219,7 +234,6 @@ type model struct {
 	quitOpen bool // the "Quit amtui?" dialog
 	quitSel  int
 
-	goMenu  *goMenu        // Go to Album / Go to Artist
 	confirm *clearQuestion // "Clear Playing Next?", while it is asked
 	source  string         // what the queue was made from, "" if not known
 
@@ -232,6 +246,8 @@ type model struct {
 	muteFrom  int       // the level M took away
 	sleepAt   time.Time // when the sleep timer pauses
 	sleepSong string    // or the song it pauses at the end of
+	unheard   bool      // no state has come from the player since a reconnect
+	favWait   float64   // m.t before which favorites are not asked about again
 	notify    bool
 	notified  string // the song the last notification was for
 
@@ -242,8 +258,12 @@ type model struct {
 	sSel       int
 	sBusy      bool
 	sSeq       int // the newest request for the list
-	sRes       []engine.Track
-	history    []engine.Track // shown while the box is empty
+	// what is offered while typing: for which text, and the one chosen, -1 none
+	sSugs             []string
+	sSugFor, sSugDone string
+	sSug              int
+	sRes              []engine.Track
+	history           []engine.Track // shown while the box is empty
 
 	page     libraryView // an album or playlist chosen from search, on the right
 	pageLeft bool        // the panel keys went back to the left of the page
@@ -340,9 +360,10 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.mpris, m.eng = nil, nil
 	m.badPolls = 0
 	m.st = engine.State{}
-	m.confirm, m.goMenu, m.source = nil, nil, "" // the queue goes with the browser
+	m.confirm, m.source = nil, "" // the queue goes with the browser
 	m.menu, m.doomed = nil, nil
 	m.bioOpen, m.form = false, nil
+	m.forgetAccount()
 	m.phase, m.status = phaseBoot, status
 	return m, m.reconnectCmd(eng)
 }
@@ -522,7 +543,7 @@ func (m model) Init() tea.Cmd {
 	return tea.Batch(tick(), m.connectCmd(), listenStatus(m.statusCh), listenAsk(m.askCh), m.readVolume())
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -594,6 +615,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case readyMsg:
 		m.phase, m.eng, m.form = phaseReady, msg.eng, nil
 		cmds := []tea.Cmd{m.fetchState()}
+		if restore := m.restoreCmd(); restore != nil {
+			cmds = append(cmds, restore)
+		}
 		m.closeRight()
 		if m.lib.open { // a reconnect drops whatever was loading
 			m.lib.asked, m.lib.busy = [secCount]bool{}, false
@@ -601,7 +625,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// System audio capture outlives the browser, so a reconnect keeps the
 		// visualizer it already has instead of opening a second source.
-		if m.vizService == nil {
+		if m.vizService == nil && !m.noViz {
 			m.vizOpening = true
 			cmds = append(cmds, openVisualizerCmd(visualizer.OpenSystemSource))
 		}
@@ -658,6 +682,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else {
 			m.badPolls = 0
+			m.unheard = false
 		}
 		var cmd tea.Cmd
 		if msg.err == nil {
@@ -694,6 +719,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selIdx = max(0, newSt.QueuePos)
 			}
 			m.st = newSt
+			m.saveResume()
 			webVolume := newSt.Volume
 			m.applyVolume()
 			m.mpris.Update(mprisState(m.st))
@@ -738,12 +764,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.loading = "" // queue switched — loading done
 			}
 			if id := m.st.Now.ID; id != "" && id != m.lyFor {
-				m.lyFor, m.lyBusy, m.ly = id, true, lyrics.Lyrics{}
+				m.lyFor, m.lyBusy, m.ly = id, !m.st.Live, lyrics.Lyrics{}
+				m.lyBrowse = false
 				var src lyricsSource
 				if m.eng != nil { // a nil *Engine must stay a nil interface
 					src = m.eng
 				}
-				cmd = fetchLyricsCmd(src, id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
+				// a stream's name is not a song's: a lookup only finds another's words
+				if !m.st.Live {
+					cmd = fetchLyricsCmd(src, id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
+				}
 			}
 			if id := m.st.Now.ID; id != "" && id != m.artFor {
 				m.artFor, m.art = id, nil
@@ -826,6 +856,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case favoritesMsg:
 		m.gotFavorites(msg)
+	case favoritesFailedMsg:
+		m.favoritesFailed(msg)
+	case sugTickMsg:
+		return m, m.askSuggestions(msg.q)
+	case sugMsg:
+		return m.gotSuggestions(msg), nil
+	case songInfoMsg:
+		m.gotSongInfo(msg)
 	case songStatusMsg:
 		m.gotSongStatus(msg)
 	case listStatusMsg:
@@ -841,6 +879,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note, m.noteAt = msg.err.Error(), m.t
 	case songLinksMsg:
 		return m.gotSongLinks(msg)
+	case chartCoverMsg:
+		switch {
+		case m.lib.covers == nil:
+		case msg.img != nil:
+			m.lib.covers[msg.id] = msg.img
+		default:
+			if m.lib.coverRetry == nil {
+				m.lib.coverRetry = map[string]float64{}
+			}
+			m.lib.coverRetry[msg.id] = m.t + retryAfter
+		}
 	case listArtMsg:
 		m.lib.gotCover(msg)
 		m.page.gotCover(msg)
@@ -864,6 +913,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.configDialogOpen() && msg.String() != "ctrl+c" {
 			return m.updateConfigDialog(msg)
 		}
+		// Until the player is ready no overlay gets a key: what is typed here
+		// may be a password.
+		if m.phase != phaseReady {
+			return m.updateKeys(msg)
+		}
+		// Playback and quitting work over the popup lists too.
+		if m.popupList() {
+			switch key := msg.String(); key {
+			case " ", "n", "p":
+				return m.playback(key)
+			case "q":
+				m.menu, m.eqPick, m.helpOpen, m.acctOpen = nil, nil, false, false
+				return m.updateKeys(msg)
+			}
+		}
 		// Any key dismisses help, and that key does nothing else — reading the
 		// list should never fire the command you were looking up.
 		if m.helpOpen {
@@ -879,9 +943,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.menu != nil {
 			return m.updateMenu(msg)
 		}
-		if m.goMenu != nil {
-			return m.updateGoMenu(msg)
-		}
 		if m.eqPick != nil {
 			return m.updateEQList(msg)
 		}
@@ -892,7 +953,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateAccount(msg)
 		}
 		if m.searchOpen {
-			return m.updateSearch(msg)
+			next, cmd := m.updateSearch(msg)
+			if n, ok := next.(model); ok && n.searchOpen && n.sQuery != m.sQuery && !n.sBusy {
+				n, wait := n.typed()
+				return n, tea.Batch(cmd, wait)
+			}
+			return next, cmd
 		}
 		return m.updateKeys(msg)
 	}
@@ -903,7 +969,60 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 const (
 	focusQueue = iota // the queue, or the library's panels
 	focusPlayer
+	focusLyrics
 )
+
+// popupList is whether a popup that takes no typing is up.
+func (m model) popupList() bool {
+	if m.confirm != nil || m.doomed != nil || m.quitOpen {
+		return false // a question keeps its own keys, n for no among them
+	}
+	return m.helpOpen || m.acctOpen || m.eqPick != nil ||
+		(m.menu != nil && m.menu.kind != menuName)
+}
+
+// playback is space, n and p.
+func (m model) playback(key string) (tea.Model, tea.Cmd) {
+	// Every new track reports initializing while it loads. Only a new queue
+	// still being set up has nothing to skip through yet.
+	if m.audioInitializing() && (key == " " || m.initPending) {
+		m.note, m.noteAt = audioInitializingText, m.t
+		return m, nil
+	}
+	eng := m.eng
+	switch key {
+	case " ":
+		m.st.Playing = !m.st.Playing
+		return m, doCmd(eng.PlayPause)
+	case "n":
+		return m.skip(1, eng.Next)
+	}
+	if m.st.Pos > engine.RestartAfter {
+		return m.seek(0)
+	}
+	return m.skip(-1, eng.Prev)
+}
+
+// nextFocus is where Tab goes: the queue or the library's panels, the lyrics,
+// the transport, leaving out what is not on the screen.
+func (m model) nextFocus() int {
+	switch m.focus {
+	case focusQueue:
+		if m.lyricsShown() {
+			return focusLyrics
+		}
+		return focusPlayer
+	case focusLyrics:
+		return focusPlayer
+	}
+	if !m.lib.open && !m.rightOpen() && m.w > 0 && m.layout().leftW == 0 {
+		if m.lyricsShown() {
+			return focusLyrics
+		}
+		return focusPlayer
+	}
+	return focusQueue
+}
 
 func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.phase != phaseReady {
@@ -938,9 +1057,6 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.menu != nil {
 		return m.updateMenu(msg)
-	}
-	if m.goMenu != nil {
-		return m.updateGoMenu(msg)
 	}
 	if m.eqPick != nil {
 		return m.updateEQList(msg)
@@ -1006,17 +1122,9 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m.quit()
 	case "tab":
-		m.focus = (m.focus + 1) % 2
-	case " ":
-		m.st.Playing = !m.st.Playing
-		return m, doCmd(eng.PlayPause)
-	case "n":
-		return m.skip(1, eng.Next)
-	case "p":
-		if m.st.Pos > engine.RestartAfter {
-			return m.seek(0)
-		}
-		return m.skip(-1, eng.Prev)
+		m.focus = m.nextFocus()
+	case " ", "n", "p":
+		return m.playback(msg.String())
 	case "s":
 		m.st.Shuffle = !m.st.Shuffle
 		return m, doCmd(eng.ToggleShuffle)
@@ -1028,6 +1136,10 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.acctOpen, m.acctLoading = true, true
 		return m, accountCmd(eng)
 	case "v":
+		if m.noViz {
+			m.note, m.noteAt = "visualizer off", m.t
+			return m, nil
+		}
 		m.vizMode = (m.vizMode + 1) % vizModes
 		saveVizMode(m.vizMode)
 		m.note, m.noteAt = "visualizer · "+vizModeName(m.vizMode), m.t
@@ -1039,8 +1151,6 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "x":
 		return m.removeChosen()
-	case "g":
-		return m.openGoMenu()
 	case "m":
 		return m.openSongMenu()
 	case "M":
@@ -1065,12 +1175,11 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case m.lib.open && m.focus == focusQueue && !m.rightOpen():
 			m.lib.openFind()
 		}
-	case "l":
+	case "1":
 		m.closeRight()
-		if m.lib.open {
-			m.lib.open = false
-			return m, nil
-		}
+		m.lib.open = false
+	case "2":
+		m.closeRight()
 		return m.showLibrary()
 	case "esc":
 		if m.rightOpen() {
@@ -1080,8 +1189,10 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "j", "down":
 		switch {
+		case m.focus == focusLyrics:
+			return m.browseLyrics(1), nil
 		case m.focus == focusPlayer:
-			return m.changeVolume(-5)
+			return m.changeVolume(-m.volumeStep())
 		case m.pageHasKeys():
 			m.moveRight(1)
 		case m.lib.open:
@@ -1091,8 +1202,10 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "k", "up":
 		switch {
+		case m.focus == focusLyrics:
+			return m.browseLyrics(-1), nil
 		case m.focus == focusPlayer:
-			return m.changeVolume(5)
+			return m.changeVolume(m.volumeStep())
 		case m.pageHasKeys():
 			m.moveRight(-1)
 		case m.lib.open:
@@ -1101,6 +1214,9 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selIdx = max(m.selIdx-1, 0)
 		}
 	case "enter":
+		if m.focus == focusLyrics {
+			return m.seekLyric(m.lyLine())
+		}
 		if m.focus == focusQueue && m.pageHasKeys() {
 			return m.rightEnter()
 		}
@@ -1113,30 +1229,42 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.loadSnap, m.loadStart, m.loadHideQueue = snap(m.st), m.t, false
 			return m, doCmd(func() error { return eng.JumpTo(i) })
 		}
-	case "left":
+	case "left", "h":
 		if m.focus == focusPlayer {
 			return m.seek(max(m.st.Pos-m.seekStep(), 0))
 		}
-		m.chooseButton(false)
-	case "right":
+		m.sideways(false)
+	case "right", "l":
 		if m.focus == focusPlayer {
 			return m.seek(min(m.st.Pos+m.seekStep(), m.st.Dur))
 		}
-		m.chooseButton(true)
+		m.sideways(true)
 	}
 	return m, nil
 }
 
-// chooseButton moves between Play and Shuffle when the cursor is on them.
-func (m *model) chooseButton(shuffle bool) {
+// sideways is ← or → on the panels: between Play and Shuffle where the cursor is
+// on them, else between the Library's menu and the list beside it.
+func (m *model) sideways(right bool) {
 	l := &m.lib
-	if m.pageHasKeys() {
+	switch {
+	case m.pageHasKeys():
 		l = &m.page
-	} else if !m.lib.open {
+	case !m.lib.open:
 		return
 	}
-	if l.hasButtons() && l.level != levelMenu && l.cursorAt() < 0 {
-		l.shuf = shuffle
+	if l.level == levelMenu {
+		if right {
+			l.level = levelList
+		}
+		return
+	}
+	if l.hasButtons() && l.cursorAt() < 0 && len(l.entries()) > 0 && (right || l.shuf) {
+		l.shuf = right
+		return
+	}
+	for !right && l == &m.lib && l.level > levelMenu && !m.rightOpen() {
+		l.back()
 	}
 }
 
@@ -1332,7 +1460,7 @@ func bassLevel(bands [32]float64) float64 {
 
 // pulseAmount is the current bass energy, or 0 when the pulse is switched off.
 func (m model) pulseAmount() float64 {
-	if !configBool(m.cfg, "visualizer.pulse", true) || !m.st.Playing {
+	if !configBool(m.cfg, "visualizer.pulse", true) || m.noViz || !m.st.Playing {
 		return 0
 	}
 	return bassLevel(m.vizBands)
@@ -1499,14 +1627,12 @@ func (m model) lyricsText(w, rows int) string {
 	case len(m.ly.Lines) == 0:
 		return middleRow(faint.Render(" no lyrics for this track"), w, rows)
 	}
-	// pick the line to center on: by timestamp when synced, by progress when plain
-	cur := -1
-	if m.ly.Synced {
-		cur = m.ly.Current(m.st.Pos)
-	} else if m.st.Dur > 0 {
-		cur = int(float64(m.st.Pos) / float64(m.st.Dur) * float64(len(m.ly.Lines)))
+	cur := m.lyCurrent()
+	at, browsing := cur, m.lyBrowsing()
+	if browsing {
+		at = m.lyCursor
 	}
-	start := max(0, min(cur-rows/2, len(m.ly.Lines)-rows))
+	start := m.lyStart(at, rows)
 	var b strings.Builder
 	for r := 0; r < rows; r++ {
 		i := start + r
@@ -1525,7 +1651,11 @@ func (m model) lyricsText(w, rows int) string {
 				text = "♪"
 			}
 		}
-		b.WriteString(pad(colored(fg, bold, " "+text), w) + "\n")
+		line := pad(colored(fg, bold, " "+text), w)
+		if browsing && i == m.lyCursor {
+			line = lipgloss.NewStyle().Background(selBg).Render(pad(colored(accentHi, true, "▸")+colored(fgBright, bold, text), w))
+		}
+		b.WriteString(line + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -1597,6 +1727,9 @@ func (m model) transportPanel(w int) string {
 	}
 	if m.eqOpen {
 		hints = eqHints
+	}
+	if m.noHints {
+		hints = ""
 	}
 	// a note takes its room from the title, up to half the line
 	noted := 0
@@ -1703,6 +1836,13 @@ func (m model) View() string {
 	}
 	m.marq.next()
 	v := m.view()
+	if m.phase != phaseReady { // no overlay covers the boot screen
+		if m.configDialogOpen() {
+			x, y := m.configDialogOrigin()
+			v = overlayBlock(v, m.configDialog(), x, y)
+		}
+		return v
+	}
 	if m.quitOpen && !m.tooSmall() {
 		x, y := m.quitOrigin()
 		v = overlayBlock(v, m.quitDialog(), x, y)
@@ -1728,11 +1868,6 @@ func (m model) View() string {
 	}
 	if m.menu != nil && !m.tooSmall() {
 		box := m.menuBox()
-		x, y := dialogOrigin(m.w, m.h, box)
-		v = overlayBlock(v, box, x, y)
-	}
-	if m.goMenu != nil && !m.tooSmall() {
-		box := m.goMenuBox()
 		x, y := dialogOrigin(m.w, m.h, box)
 		v = overlayBlock(v, box, x, y)
 	}
@@ -1773,8 +1908,19 @@ func (m model) view() string {
 		top = beside(panel("LIBRARY", m.menuPanel(lay.qw, lay.qh), lay.qw, lay.qh,
 			m.focus == focusQueue && m.lib.level == levelMenu && !m.pageHasKeys(), m.pulsedAccent()), m.listSide(lay))
 	} else {
-		top = beside(panel(m.queueTitle(), m.queuePanel(lay.qw, lay.qh), lay.qw, lay.qh,
-			m.focus == focusQueue && !m.pageHasKeys(), m.pulsedAccent()), m.playerSide(lay))
+		var queue string
+		if lay.leftW > 0 {
+			queue = panel(m.queueTitle(), m.queuePanel(lay.qw, lay.qh), lay.qw, lay.qh,
+				m.focus == focusQueue && !m.pageHasKeys(), m.pulsedAccent())
+		}
+		switch {
+		case lay.leftW == 0:
+			top = m.playerSide(lay)
+		case lay.rightW == 0:
+			top = queue
+		default:
+			top = beside(queue, m.playerSide(lay))
+		}
 	}
 
 	tw := m.w - 2
@@ -1798,17 +1944,32 @@ func (m model) playerSide(lay layout) string {
 	if m.rightOpen() {
 		return m.pageSide(lay)
 	}
-	var vizTitle, vizBody string
-	if m.st.Now.ID == "" {
-		// Nothing loaded: the logo stands where the visualizer will be.
-		rows := lay.vh - 3
-		logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render(strings.Join(banner(lay.vw-2, rows), "\n"))
-		vizTitle, vizBody = m.visualizerTitle(), lipgloss.Place(lay.vw, rows, lipgloss.Center, lipgloss.Center, logo)
-	} else {
-		vizTitle, vizBody = m.visualizerTitle(), m.vizPanel(lay.vw, lay.vh-2)
+	var viz, lyr string
+	if lay.vh > 0 {
+		var vizTitle, vizBody string
+		if m.st.Now.ID == "" {
+			// Nothing loaded: the logo stands where the visualizer will be.
+			rows := lay.vh - 3
+			logo := lipgloss.NewStyle().Foreground(accentHi).Bold(true).Render(strings.Join(banner(lay.vw-2, rows), "\n"))
+			vizTitle, vizBody = m.visualizerTitle(), lipgloss.Place(lay.vw, rows, lipgloss.Center, lipgloss.Center, logo)
+		} else {
+			vizTitle, vizBody = m.visualizerTitle(), m.vizPanel(lay.vw, lay.vh-2)
+		}
+		viz = panel(vizTitle, vizBody, lay.vw, lay.vh-2, false, m.pulsedAccent())
 	}
-	viz := panel(vizTitle, vizBody, lay.vw, lay.vh-2, false, m.pulsedAccent())
-	lyr := panel("LYRICS", m.lyricsPanel(lay.vw, lay.lh), lay.vw, lay.lh, false, m.pulsedAccent())
+	if lay.lh > 0 {
+		if m.st.Live {
+			lyr = panel("RADIO", m.livePanel(lay.vw, lay.lh), lay.vw, lay.lh, false, m.pulsedAccent())
+		} else {
+			lyr = panel("LYRICS", m.lyricsPanel(lay.vw, lay.lh), lay.vw, lay.lh, m.focus == focusLyrics, m.pulsedAccent())
+		}
+	}
+	switch {
+	case viz == "":
+		return lyr
+	case lyr == "":
+		return viz
+	}
 	return stack(viz, lyr)
 }
 
@@ -1860,12 +2021,28 @@ func main() {
 	t := themeFromConfig(m.cfg)
 	m.themeName = t.name
 	applyTheme(t)
-	// Cell motion rather than all motion: the app only reacts to clicks and the
-	// wheel, and all-motion floods the loop with a message per pointer move.
-	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion()}
+	opts := m.programOptions()
 	opts = append(opts, tea.WithOutput(syncOutput{f: os.Stdout, cursor: m.cursor}))
 	p := tea.NewProgram(m, opts...)
 	if _, err := p.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// forgetAccount drops what was open and what was read from the account: whoever
+// signs in next may be someone else.
+func (m *model) forgetAccount() {
+	m.dropResume()
+	m.helpOpen, m.quitOpen, m.eqOpen, m.eqPick = false, false, false, nil
+	m.acctOpen, m.acctLoading, m.acctBusy, m.acct = false, false, false, engine.Account{}
+	m.searchOpen, m.sInput, m.sQuery, m.sRes, m.sSel, m.sBusy = false, false, "", nil, 0, false
+	m.sSeq++ // a reply still on the way is for the search that was
+	m.favs, m.favAsked, m.favWait = nil, nil, 0
+	m.lib = libraryView{open: m.lib.open, order: m.lib.order, sec: m.lib.sec}
+	m.closeRight()
+	// the song the sleep timer waited for went with the player
+	if m.sleepSong != "" {
+		m.sleepSong = nextSong
+	}
+	m.unheard = true
 }

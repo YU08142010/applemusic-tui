@@ -90,7 +90,7 @@ func (m model) accountView() string {
 		pad(faint.Render(hint), iw),
 	}
 	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+		Border(borderStyle).BorderForeground(accent).
 		Width(iw).Render(strings.Join(body, "\n"))
 	title := pink.Bold(true).Render("ACCOUNT")
 	return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, title+"\n"+box)

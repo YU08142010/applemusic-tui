@@ -50,6 +50,11 @@ func (s *marquee) elapsed(slot, id string, now float64) float64 {
 // window is the part of title and tail that shows in room cells after elapsed
 // seconds. Together the two parts are exactly room cells wide.
 func window(title, tail string, room int, elapsed float64) (string, string) {
+	return windowAt(title, tail, room, elapsed, marqueeStep)
+}
+
+// windowAt is window moving a character every pace seconds.
+func windowAt(title, tail string, room int, elapsed, pace float64) (string, string) {
 	runes, split := []rune(title+tail), len([]rune(title))
 	cells := func(r rune) int { return width(string(r)) }
 	// last is where the end comes into sight.
@@ -64,9 +69,9 @@ func window(title, tail string, room int, elapsed float64) (string, string) {
 			steps++
 		}
 	}
-	cycle := 2*marqueePause + float64(steps)*marqueeStep
+	cycle := 2*marqueePause + float64(steps)*pace
 	at := elapsed - cycle*float64(int(elapsed/cycle))
-	step := min(steps, int(max(0, at-marqueePause)/marqueeStep+1e-6))
+	step := min(steps, int(max(0, at-marqueePause)/pace+1e-6))
 
 	from := 0
 	for ; step > 0; step-- {
@@ -97,6 +102,10 @@ func (m model) rowName(slot, id string, active bool, title, tail string, mark st
 		return title, mark, tail, ""
 	}
 	room = max(1, room-width(mark))
-	title, tail = window(title, tail, room, m.marq.elapsed(slot, id+"\x00"+title+tail, m.t))
+	pace := m.scrollStep
+	if pace == 0 {
+		pace = marqueeStep
+	}
+	title, tail = windowAt(title, tail, room, m.marq.elapsed(slot, id+"\x00"+title+tail, m.t), pace)
 	return title, "", tail, mark
 }

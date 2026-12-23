@@ -23,13 +23,33 @@ type layout struct {
 
 func (m model) layout() layout {
 	l := layout{topH: m.h - 4 - tabBarH}
-	l.leftW = m.w * 42 / 100
+	percent := m.queueWidth
+	if percent == 0 {
+		percent = defaultQueueWidth
+	}
+	l.leftW = m.w * percent / 100
+	// The Player tab's columns can be hidden. With nothing to show on the
+	// right the queue takes its place, whatever show_queue says.
+	if !m.lib.open {
+		switch {
+		case m.noViz && m.noLyrics && !m.rightOpen():
+			l.leftW = m.w
+		case m.noQueue:
+			l.leftW = 0
+		}
+	}
 	l.rightW = m.w - l.leftW
 	l.qw = l.leftW - 2
 	l.qh = l.topH - 2
 	l.vh = l.topH * 62 / 100
 	l.vw = l.rightW - 2
-	l.lh = l.topH - l.vh - 2
+	switch {
+	case m.noViz:
+		l.vh = 0
+	case m.noLyrics:
+		l.vh = l.topH
+	}
+	l.lh = max(0, l.topH-l.vh-2)
 	return l
 }
 
@@ -59,7 +79,16 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.phase != phaseReady || m.helpOpen || m.acctOpen {
+	if m.noMouse {
+		return m, nil
+	}
+	if m.phase != phaseReady {
+		return m, nil
+	}
+	if m.helpOpen || m.acctOpen {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			m.helpOpen, m.acctOpen = false, false
+		}
 		return m, nil
 	}
 	if m.confirm != nil {
@@ -104,12 +133,6 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.menuMouse(msg)
 	}
-	if m.goMenu != nil {
-		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
-			return m, nil
-		}
-		return m.clickGoMenu(msg.X, msg.Y)
-	}
 	if m.quitOpen {
 		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 			return m.clickQuit(msg.X, msg.Y)
@@ -137,6 +160,19 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.searchMouse(msg)
 	}
 	lay := m.layout()
+	if msg.Action == tea.MouseActionPress && m.onVolume(msg.X, msg.Y) {
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			return m.changeVolume(m.volumeStep())
+		case tea.MouseButtonWheelDown:
+			return m.changeVolume(-m.volumeStep())
+		}
+	}
+	if msg.Action == tea.MouseActionPress {
+		if next, cmd, on := m.lyricsMouse(msg, lay); on {
+			return next, cmd
+		}
+	}
 	inQueue := msg.X < lay.leftW && msg.Y >= lay.queueTop() &&
 		msg.Y < lay.queueTop()+lay.queueRows()
 	if m.rightOpen() && msg.X >= lay.leftW && msg.Y >= tabBarH && msg.Y < tabBarH+lay.topH {
@@ -159,6 +195,17 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.Button {
+	case tea.MouseButtonRight:
+		if msg.Action != tea.MouseActionPress || !inQueue || len(m.st.Queue) == 0 {
+			return m, nil
+		}
+		lines, row := m.queueWindow(lay.queueRows()), msg.Y-lay.queueTop()
+		if row < 0 || row >= len(lines) || lines[row].i < 0 {
+			return m, nil
+		}
+		m.focus, m.selIdx = focusQueue, lines[row].i
+		return m.openSongMenu()
+
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		if msg.Action != tea.MouseActionPress {
 			return m, nil
@@ -213,4 +260,12 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue bool) (tea.Model, tea
 		return m.seek(time.Duration(float64(m.st.Dur) * float64(x) / float64(barW)))
 	}
 	return m, nil
+}
+
+// onVolume is whether the pointer is over the volume at the end of the
+// transport's second line.
+func (m model) onVolume(x, y int) bool {
+	_, bars, after := m.volumeStatus()
+	end := m.w - 1 // inside the border
+	return y == m.h-2 && x < end && x >= end-width("vol "+bars+after)
 }

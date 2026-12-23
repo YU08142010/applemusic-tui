@@ -74,7 +74,13 @@ const stateJS = `(async () => {
   const now = headed || mk.nowPlayingItem;
   // Until the player gets there, its position belongs to the track being left.
   const leaving = !!headed && headed !== mk.nowPlayingItem;
-  return JSON.stringify({
+  // A queue restored and not yet played: the player holds no position for it.
+  const held = window.__amtuiResume;
+  if (held && (mk.playbackState === 2 || held.generation !== (window.__amtuiPlayGeneration | 0))) {
+    window.__amtuiResume = null;
+  }
+  const resting = window.__amtuiResume && q && q.items[window.__amtuiResume.index];
+  const state = {
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
     authed: mk.isAuthorized === true,
@@ -92,7 +98,16 @@ const stateJS = `(async () => {
     now: now ? fmt(now) : null,
     queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
     queue: q ? q.items.map(fmt) : [],
-  });
+    station: !!window.__amtuiStation,
+  };
+  if (resting) {
+    Object.assign(state, {
+      playing: false, initializing: false, engineReady: false, hiddenStall: false,
+      pos: window.__amtuiResume.pos, dur: fmt(resting).durMs / 1000,
+      now: fmt(resting), queuePos: window.__amtuiResume.index,
+    });
+  }
+  return JSON.stringify(state);
 })()`
 
 // accountJS reads who is signed in. The social profile is the only place Apple
@@ -175,6 +190,18 @@ const playPauseJS = `(() => {
   const toggle = async () => {
     try {
       await waitForColdStart(mk);
+      // A restored queue starts at its song and then goes where it was.
+      const held = window.__amtuiResume;
+      if (held && held.generation === (window.__amtuiPlayGeneration | 0)) {
+        window.__amtuiResume = null;
+        trap('resume')(mk.changeToMediaAtIndex(held.index));
+        await waitFor(() => {
+          const audio = document.querySelector('audio');
+          return !!audio && !audio.paused && audio.readyState >= 2;
+        }, 10000, 'resume');
+        if (held.pos > 0) await mk.seekToTime(held.pos);
+        return;
+      }
       const mip = mipOf(mk);
       const cp = cpOf(mk);
       if (playing) {
@@ -232,7 +259,8 @@ func autoplayScript(on bool) string { return fmt.Sprintf(autoplayJS, on) }
 const seekJS = `(() => {
   ` + trapJS + playerWaitJS + `
   const mk = MusicKit.getInstance();
-  window.__amtuiSeekTarget = %f;
+  if (window.__amtuiResume) { window.__amtuiResume.pos = %[1]f; return true; }
+  window.__amtuiSeekTarget = %[1]f;
   if (window.__amtuiSeekRunning) return true;
   window.__amtuiSeekRunning = true;
   const item = () => mk.nowPlayingItem && mk.nowPlayingItem.id;
@@ -588,9 +616,11 @@ const playItemJS = `(() => {
       window.__amtuiErr = 'setQueue: ' + ((e && e.message) || e);
     }
   };
+  window.__amtuiStation = '%[1]s' === 'station';
+  window.__amtuiResume = null;
   try { mk.autoplayEnabled = window.__amtuiAutoplay === true; } catch (e) {}
   try {
-    const setQueuePending = mk.setQueue({ %s: %s, startPlaying: true });
+    const setQueuePending = mk.setQueue({ %[1]s: %[2]s, startPlaying: true });
     if (setQueuePending && setQueuePending.catch) {
       setQueuePending.catch(reportSetQueueError);
     }

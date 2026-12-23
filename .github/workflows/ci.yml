@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # release.yml calls this so that a release passes exactly the same checks.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push supersedes the run in progress, except for a tag being released.
+# The "ci-" prefix matters: when called, github.workflow is the caller's name,
+# and sharing the caller's group would deadlock the run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt needed:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Check that go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Check the install script
+        run: sh -n install.sh
+
+      - name: Vet
+        run: |
+          make vet
+          go vet -tags integration ./...
+
+      # The engine tests drive the runner's real headless Chrome with its
+      # sandbox on. Ubuntu's AppArmor can deny the user namespaces that sandbox
+      # needs to browsers without a profile, so lift that on this throwaway VM.
+      - name: Allow the Chrome sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Test
+        run: make test
+
+      - name: Test with the race detector
+        run: make test-race
+
+      - name: Build and package every target
+        run: make dist VERSION=ci

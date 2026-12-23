@@ -52,7 +52,7 @@ func (m model) bioBox() string {
 		out = append(out, pad(" "+colored(fgDim, false, strings.TrimSpace(line)), w))
 	}
 	out = append(out, mark(start+rows < len(text), "▼"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+	return lipgloss.NewStyle().Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(out, "\n"))
 }
 

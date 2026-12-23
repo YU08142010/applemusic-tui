@@ -131,8 +131,8 @@ func TestArtistPageCloses(t *testing.T) {
 		t.Error("the Player tab kept the page")
 	}
 	m = onArtist(t, 100, 30)
-	if got, _ := typeKeys(t, m, "l"); got.artist != nil {
-		t.Error("l kept the page")
+	if got, _ := typeKeys(t, m, "1"); got.artist != nil {
+		t.Error("1 kept the page")
 	}
 	// Another choice from search takes the whole right side.
 	m = onArtist(t, 100, 30)

@@ -120,7 +120,7 @@ func (m model) addChosen(last bool) (model, tea.Cmd) {
 		l, fetch = m.page, m.eng.CatalogTracks
 	case m.pageHasKeys():
 		t, ok := m.artist.chosen()
-		if !ok {
+		if !ok || t.Kind == "artist" {
 			return m, nil
 		}
 		return m.addToQueue(last, t, nil, m.eng.CatalogTracks)
@@ -139,6 +139,9 @@ func (m model) addChosen(last bool) (model, tea.Cmd) {
 	}
 	if list[i].Kind == "artist" || list[i].Kind == "station" {
 		return m, nil
+	}
+	if list[i].Kind == "chart" {
+		return m.addToQueue(last, list[i].Track, songIDs(l.chartSongs), nil)
 	}
 	return m.addToQueue(last, list[i].Track, nil, fetch)
 }

@@ -39,19 +39,25 @@ player through MusicKit:
   It also has Apple's Made for You, and `f` filters the list
   shown by title or artist, as it does in an album or playlist opened from search
   or an artist's page.
-- **Recently played, radio and charts** — also in the Library: what you played
-  lately, Apple's live stations and your recent ones, and the top songs, albums
-  and playlists. A song can start a station of music like it.
+- **Recently played, radio, charts and Replay** — also in the Library: the songs,
+  albums and playlists you played lately, the year's most played (Replay), Apple's live stations and your recent ones, and the charts, shown by
+  their covers: the top songs as one list, then playlists and albums. A live
+  station shows its cover where the lyrics would be. A song can start a station
+  of music like it.
 - **Song menu** — `m` adds a song to your library or a playlist (a new one too),
-  marks it as a favorite, shown with `★`, or starts its station. It also
+  marks it as a favorite, shown with `★`, starts its station, goes to its
+  album or artist, or shows its release date, genre and composer. It also
   removes songs from your own playlists, removes songs, albums and followed
   playlists from the library, and deletes your own playlists, asking first.
 - **Sleep timer and notifications** — `t` pauses after 15 or 30 minutes or at
   the end of the song. Each new song is announced with `notify-send`, if you
   have it (`[ui] notify = false` to stop).
 - **Artist pages** — an artist found by search has a page with a photo, a short
-  biography, top songs and albums with their covers. `MORE` pops up the whole
-  biography.
+  biography, the latest release, top songs, albums, singles and similar
+  artists. `MORE` pops up the whole biography.
+- **Search suggestions** — offered under the box while you type.
+- **Resume** — the last queue, song and position come back, stopped, at the
+  next start (`[playback] resume = false` to start empty).
 - **Long names** — scroll in the transport bar and on the selected and playing
   rows.
 - **Explicit marks** — explicit songs and albums carry a boxed `E` (a Nerd Font
@@ -185,19 +191,19 @@ captcha, a passkey or anything else amtui does not know.
 | --- | --- |
 | `Space` | Play / pause |
 | `n` / `p` | Next track / start the song again, or the previous one in its first 3 seconds |
-| `l` | Switch between the Player and Library tabs |
-| `Tab` | Switch focus between the panels and the transport |
-| `j` `k` / `↓` `↑` | Panels: move selection · Transport: system volume down / up |
-| `Enter` | Queue: play the selected track · Library: open, or play the list from the selected song |
+| `1` / `2` | Player tab / Library tab |
+| `Tab` | Switch focus: panels → lyrics → transport |
+| `h` / `l` | The same as `←` / `→` |
+| `j` `k` / `↓` `↑` | Panels: move selection · Lyrics: move through the lines · Transport: system volume down / up |
+| `Enter` | Queue: play the selected track · Library: open, or play the list from the selected song · Lyrics: jump to the line |
 | `Esc` | Close what was opened from search · Library: back one level |
-| `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` |
+| `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` · Library: move between the menu and the list |
 | `A` / `a` | Play the selected song, album or playlist next / last |
 | `x` | Queue: remove the selected upcoming song |
 | `Shift` + `↑` / `↓` | Queue: move the selected upcoming song |
-| `m` | Menu for the selected song, album or playlist: library, favorite, playlist, station, delete |
+| `m` | Menu for the selected song, else the playing one: album, artist, library, favorite, playlist, station, info, delete. Also on an album or playlist |
 | `M` | Mute / unmute |
 | `t` | Sleep timer |
-| `g` | Go to the album or artist of the selected or playing song |
 | `u` | Account and sign out |
 | `s` | Toggle shuffle; songs chosen to play next stay next |
 | `r` | Cycle repeat mode |
@@ -212,7 +218,10 @@ captcha, a passkey or anything else amtui does not know.
 Click a tab to switch to it, a queue row or a library song to play it, an entry
 in the library to open it and its title to go back. On an artist's page, click a
 song or an album to choose it and `‹ back` to close. Click the progress bar to
-seek, and scroll the wheel over a list to move the selection.
+seek, and scroll the wheel over a list to move the selection. A right click on
+a row opens its `m` menu, a click on a timed lyric line jumps there, the wheel
+over the volume changes it, and a click closes the help and account boxes.
+Lyrics scrolled by hand go back to the playing line after a few seconds.
 
 ### Search
 
@@ -225,12 +234,14 @@ is empty it lists what you chose before (kept in `~/.config/amtui/history`).
 | `Enter` | In input: search · In list: play the song, or open the album, playlist or artist on the right |
 | `↓` `↑` / `j` `k` | Move through results (`↓` from the input dives into the list) |
 | `a` / `A` | Add to the end of the queue / play next |
+| `m` | Menu for the chosen result |
 | `Esc` | Close search |
 
 In an opened album or playlist, `Enter` plays it from the selected song and
 `Esc` closes it.
 
-On an artist's page, `↑` `↓` / `j` `k` move from the top songs on to the albums.
+On an artist's page, `↑` `↓` / `j` `k` move through the latest release, top
+songs, albums, singles and similar artists.
 `Enter` on a song plays the top songs from that one, `Enter` on an album opens
 it (`Esc` comes back to the page), and `Esc` closes the page.
 
@@ -374,11 +385,29 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 
 ## Configuration
 
-`config.toml` in the config directory can set the tab shown at start
-(`[ui] start_tab`), stop long names scrolling (`scroll_titles`), quit without
-asking (`confirm_quit`), turn off song notifications (`notify`), change how far the arrows seek
-(`[playback] seek_seconds`) and choose the `Auto` equalizer preset for a genre
-(`[equalizer.genres]`). See
+`config.toml` in the config directory sets, among other things:
+
+| Setting | Values (default first) | Effect |
+| --- | --- | --- |
+| `[ui] start_tab` | `player`, `library` | Tab shown at start |
+| `[ui] show_queue`, `show_lyrics` | `true`, `false` | Hide a panel; the rest takes its room |
+| `[visualizer] enabled` | `true`, `false` | Hide the visualizer |
+| `[ui] queue_width` | `42`, `25`–`60` | Width of the left column, in percent |
+| `[ui] border` | `rounded`, `square`, `double`, `none` | Shape of the borders |
+| `[ui] time` | `total`, `remaining` | What stands after the progress bar |
+| `[ui] show_hints` | `true`, `false` | Key hints at the bottom right |
+| `[ui] library` | all sections, or a list | Library sections shown, in that order |
+| `[ui] start_section` | a section name | Library section chosen at start |
+| `[ui] scroll_titles` | `true`, `false` | Scroll long names, or cut them |
+| `[ui] scroll_speed` | `normal`, `slow`, `fast` | How fast they scroll |
+| `[ui] volume_step` | `5`, `1`–`50` | Volume change for `↑` and `↓` |
+| `[ui] nerd_icons` | `true`, `false` | `false` marks explicit songs with a plain `E` |
+| `[ui] mouse` | `true`, `false` | Mouse control |
+| `[ui] confirm_quit` | `true`, `false` | Ask before `q` quits |
+| `[ui] notify` | `true`, `false` | Notification for each new song |
+| `[playback] seek_seconds` | `5` | How far the arrows seek |
+
+`[equalizer.genres]` chooses the `Auto` preset for a genre. See
 [`docs/config.example.toml`](docs/config.example.toml).
 
 | Environment variable | Effect |

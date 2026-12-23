@@ -21,6 +21,7 @@ func (m model) applySettings() model {
 	m.stillTitles = !configBool(m.cfg, "ui.scroll_titles", true)
 	m.quitAtOnce = !configBool(m.cfg, "ui.confirm_quit", true)
 	m.notify = configBool(m.cfg, "ui.notify", true)
+	m.resume = configBool(m.cfg, "playback.resume", true)
 	if n := configInt(m.cfg, "playback.seek_seconds", 0); n > 0 {
 		m.seekBy = time.Duration(n) * time.Second
 	}
@@ -30,7 +31,7 @@ func (m model) applySettings() model {
 			m.genres[strings.ToLower(genre)] = preset
 		}
 	}
-	return m
+	return m.applyUI()
 }
 
 func (m model) seekStep() time.Duration {

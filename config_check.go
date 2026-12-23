@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,20 @@ const (
 	kindCountry
 	kindTab
 	kindSeconds
+	kindChoice
+	kindRange
+	kindSections
+)
+
+// choices are the words a kindChoice setting can be, and ranges the lowest and
+// highest a kindRange one can be.
+var (
+	choices = map[string][]string{
+		"ui.border":       {"rounded", "square", "double", "none"},
+		"ui.time":         {"total", "remaining"},
+		"ui.scroll_speed": {"slow", "normal", "fast"},
+	}
+	ranges = map[string][2]int{"ui.queue_width": {25, 60}, "ui.volume_step": {1, 50}}
 )
 
 // configSetting is one setting amtui reads. def is what a wrong value of a
@@ -44,11 +59,18 @@ var configKeys = map[string]configSetting{
 	"browser.headless":         {kindBool, "true"},
 	"browser.terminal_sign_in": {kindBool, "true"},
 	"playback.autoplay":        {kindBool, "false"},
+	"playback.resume":          {kindBool, "true"},
 	"playback.seek_seconds":    {kindSeconds, "5"},
 	"ui.start_tab":             {kindTab, "player"},
 	"ui.scroll_titles":         {kindBool, "true"}, "ui.confirm_quit": {kindBool, "true"},
-	"ui.notify":       {kindBool, "true"},
-	"artwork.enabled": {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
+	"ui.notify":     {kindBool, "true"},
+	"ui.show_queue": {kindBool, "true"}, "ui.show_lyrics": {kindBool, "true"},
+	"ui.show_hints": {kindBool, "true"}, "ui.nerd_icons": {kindBool, "true"}, "ui.mouse": {kindBool, "true"},
+	"ui.queue_width": {kindRange, "42"}, "ui.volume_step": {kindRange, "5"},
+	"ui.border": {kindChoice, "rounded"}, "ui.time": {kindChoice, "total"}, "ui.scroll_speed": {kindChoice, "normal"},
+	"ui.library": {kind: kindSections}, "ui.start_section": {kind: kindSections},
+	"visualizer.enabled": {kindBool, "true"},
+	"artwork.enabled":    {kindBool, "true"}, "artwork.mosaic": {kindBool, "false"},
 	"artwork.min_lyrics_width": {kindInt, "30"},
 	"lastfm.api_key":           {kind: kindString}, "lastfm.api_secret": {kind: kindString},
 }
@@ -90,6 +112,12 @@ type configMistake struct {
 func configMistakes(r io.Reader) []configMistake {
 	found := map[string]configMistake{}
 	var out []configMistake
+	type setting struct {
+		value string
+		line  int
+		text  string
+	}
+	sections := map[string]setting{}
 	scanConfig(r, func(key, value string, line int, text string) {
 		if key == "" {
 			problem := "not key = value, ignored"
@@ -100,10 +128,26 @@ func configMistakes(r io.Reader) []configMistake {
 			return
 		}
 		delete(found, key)
+		if key == "ui.library" || key == "ui.start_section" {
+			sections[key] = setting{value, line, text}
+		}
 		if problem := configProblem(key, value); problem != "" {
 			found[key] = configMistake{line, text, problem}
 		}
 	})
+	// the two section settings have to agree
+	if at, ok := sections["ui.start_section"]; ok && found["ui.start_section"].problem == "" {
+		var listed []string
+		for _, name := range sectionList(sections["ui.library"].value) {
+			if _, ok := sectionNamed(name); ok {
+				listed = append(listed, name)
+			}
+		}
+		same := func(name string) bool { return strings.EqualFold(name, at.value) }
+		if at.value != "" && len(listed) > 0 && !slices.ContainsFunc(listed, same) {
+			found["ui.start_section"] = configMistake{at.line, at.text, strconv.Quote(at.value) + " is not in library, ignored"}
+		}
+	}
 	for _, m := range found {
 		out = append(out, m)
 	}
@@ -168,6 +212,21 @@ func configProblem(key, value string) string {
 	case kindSeconds:
 		if n, err := strconv.Atoi(value); err != nil || n <= 0 {
 			return "not a number of seconds above 0, using " + setting.def
+		}
+	case kindChoice:
+		words := choices[key]
+		if value != "" && !slices.Contains(words, strings.ToLower(value)) {
+			return "not " + strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1] + ", using " + setting.def
+		}
+	case kindRange:
+		if r := ranges[key]; rangeSetting(map[string]string{key: value}, key, r[0]-1, r[0], r[1]) < r[0] {
+			return fmt.Sprintf("not a number from %d to %d, using %s", r[0], r[1], setting.def)
+		}
+	case kindSections:
+		for _, name := range sectionList(value) {
+			if _, ok := sectionNamed(name); !ok {
+				return "unknown library section " + name + ", ignored"
+			}
 		}
 	case kindInt:
 		if _, err := strconv.Atoi(value); err != nil {

@@ -18,7 +18,7 @@ func explicit(is bool) string {
 	if !is {
 		return ""
 	}
-	return " " + colored(fgFaint, false, explicitMark)
+	return " " + colored(fgFaint, false, explicitGlyph)
 }
 
 // fitName shortens a title, and then what follows it, to leave a row of room

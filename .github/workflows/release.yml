@@ -11,24 +11,37 @@ on:
         default: dev
 
 permissions:
-  contents: write
+  contents: read
+
+# Never cancel a release halfway through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -mod=readonly
 
 jobs:
-  release:
+  # Gating the release on CI is deliberate: shipping an unverified binary is the
+  # worse failure.
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
         with:
-          go-version: "1.26"
-          check-latest: true
+          persist-credentials: false
 
-      # The engine tests drive a real headless Chrome through CDP and have no
-      # skip guard; the ubuntu image already ships Chrome. Gating the release on
-      # them is deliberate: shipping an unverified binary is the worse failure.
-      - name: Verify before shipping
-        run: make vet test
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
 
       # Both the tag name and the dispatch input reach the shell through env
       # rather than ${{ }} interpolation, so no crafted version string can be
@@ -56,29 +69,52 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
         run: make dist VERSION="$VERSION"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: amtui-${{ steps.v.outputs.version }}
           path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: amtui-${{ needs.build.outputs.version }}
+          path: dist
 
       # Idempotent on purpose. A release can end up published from a local build
       # before the tag's run finishes, and a re-run of a green build should not
-      # fail either. So
-      # create the release if it is missing, and otherwise refresh its files.
+      # fail either. So create the release if it is missing, and otherwise
+      # refresh its files.
       #
       # Notes are only generated when the release is being created here; an
       # existing one keeps whatever notes it was published with.
       - name: Publish the release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "${GITHUB_REF_NAME} already published; refreshing its artifacts"
-            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          prerelease=false
+          case "$GITHUB_REF_NAME" in
+            *-rc*|*-beta*) prerelease=true ;;
+          esac
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already published; refreshing its artifacts"
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            if [ "$prerelease" = true ]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease
+            fi
           else
-            gh release create "${GITHUB_REF_NAME}" \
-              --title "amtui ${GITHUB_REF_NAME}" \
+            gh release create "$GITHUB_REF_NAME" \
+              --verify-tag \
+              --title "amtui $GITHUB_REF_NAME" \
               --generate-notes \
+              --prerelease="$prerelease" \
               dist/*
           fi

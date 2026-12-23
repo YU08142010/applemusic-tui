@@ -30,10 +30,26 @@ func (m model) marks(id string, isExplicit bool) string {
 	return out
 }
 
-type favoritesMsg struct{ ids []string }
+type (
+	favoritesMsg       struct{ ids []string }
+	favoritesFailedMsg struct{ ids []string }
+)
+
+// retryAfter is the seconds before a request that failed is made again.
+const retryAfter = 30
+
+func (m *model) favoritesFailed(msg favoritesFailedMsg) {
+	for _, id := range msg.ids {
+		delete(m.favAsked, id)
+	}
+	m.favWait = m.t + retryAfter
+}
 
 // askFavorites asks, once for each song, about the songs in the lists at hand.
 func (m *model) askFavorites() tea.Cmd {
+	if m.t < m.favWait {
+		return nil
+	}
 	var ids []string
 	take := func(t engine.Track) {
 		if t.ID == "" || m.favAsked[t.ID] || (t.Kind != "" && t.Kind != "song") {
@@ -49,7 +65,7 @@ func (m *model) askFavorites() tea.Cmd {
 	for _, t := range m.st.Queue {
 		take(t)
 	}
-	for _, list := range [][]libEntry{m.lib.lists[secSongs], m.lib.lists[secCharts], m.lib.tracks, m.page.tracks} {
+	for _, list := range [][]libEntry{m.lib.lists[secSongs], m.lib.chartSongs, m.lib.tracks, m.page.tracks} {
 		for _, e := range list {
 			take(e.Track)
 		}
@@ -66,7 +82,7 @@ func (m *model) askFavorites() tea.Cmd {
 	return func() tea.Msg {
 		favs, err := eng.Favorites(ids)
 		if err != nil {
-			return nil // no stars, and no banner for something not asked for
+			return favoritesFailedMsg{ids} // no banner for something not asked for
 		}
 		return favoritesMsg{favs}
 	}
@@ -81,7 +97,10 @@ func (m *model) setStar(id string, on bool) {
 
 func (m *model) gotFavorites(msg favoritesMsg) {
 	for _, id := range msg.ids {
-		m.setStar(id, true)
+		// what was set since the question went out is newer than the answer
+		if _, set := m.favs[id]; !set {
+			m.setStar(id, true)
+		}
 	}
 }
 
@@ -147,6 +166,9 @@ func (m model) endTime() string {
 	if m.st.Live {
 		return "LIVE"
 	}
+	if m.remaining {
+		return "-" + fmtTime(max(0, m.st.Dur-m.st.Pos))
+	}
 	return fmtTime(m.st.Dur)
 }
 
@@ -168,8 +190,20 @@ func (m *model) setSleep(minutes int) {
 	}
 }
 
+// nextSong stands for the song played next, in sleepSong.
+const nextSong = "next"
+
 // checkSleep pauses when the sleep timer's time has come.
 func (m *model) checkSleep(now time.Time) tea.Cmd {
+	if m.phase != phaseReady || m.unheard {
+		return nil // nothing to pause until the player is heard from again
+	}
+	if m.sleepSong == nextSong {
+		if m.st.Playing {
+			m.sleepSong = m.st.Now.ID
+		}
+		return nil
+	}
 	due := !m.sleepAt.IsZero() && !now.Before(m.sleepAt)
 	if m.sleepSong != "" {
 		// just before the end, or else right after it

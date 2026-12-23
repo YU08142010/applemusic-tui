@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YU08142010/applemusic-tui/engine"
 )
@@ -40,8 +41,11 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searchOpen = false
 	case "enter":
 		if m.sInput {
+			if m.sSug >= 0 && m.sSug < len(m.suggestions()) {
+				return m.useSuggestion(m.sSug)
+			}
 			if strings.TrimSpace(m.sQuery) != "" {
-				m.sBusy = true
+				m.sBusy, m.sSugDone = true, m.sQuery
 				cmd := m.searchCmd()
 				return m, cmd
 			}
@@ -60,14 +64,24 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.sQuery = string(r[:len(r)-1])
 		}
 	case "up":
-		if m.sInput {
+		if m.sInput && m.sSug >= 0 {
+			m.sSug--
+		} else if !m.sInput && m.sSel == 0 && len(m.suggestions()) > 0 {
+			m.sInput, m.sSug = true, len(m.suggestions())-1
+		} else if m.sInput {
 			m.sInput = false // arrow dives from input into the list
 			m.sSel = max(0, min(m.sSel, len(list)-1))
 		} else {
 			m.sSel = max(m.sSel-1, 0)
 		}
 	case "down":
-		if m.sInput {
+		// the suggestions stand between the box and the results
+		if n := len(m.suggestions()); m.sInput && n > 0 && m.sSug < n-1 {
+			m.sSug++
+		} else if m.sInput && n > 0 && len(list) == 0 {
+			break
+		} else if m.sInput {
+			m.sSug = -1
 			m.sInput, m.sSel = false, 0
 		} else {
 			m.sSel = min(m.sSel+1, max(0, len(list)-1))
@@ -84,6 +98,12 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.sSel = min(m.sSel+1, max(0, len(list)-1))
 		}
+	case "m":
+		if !m.sInput {
+			return m.openSongMenu()
+		}
+		m.sInput = true
+		m.sQuery += "m"
 	case "a", "A":
 		if !m.sInput {
 			if m.sSel < len(list) && list[m.sSel].Kind != "artist" {
@@ -103,7 +123,7 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // searchRows is how many results fit under the box without covering the
 // transport.
-func (m model) searchRows() int { return max(1, min(14, m.h-11)) }
+func (m model) searchRows() int { return max(1, min(14, m.h-11)-m.sugRows()) }
 
 // searchStart is the first result shown: the list scrolls with the selection.
 func (m model) searchStart() int {
@@ -131,9 +151,20 @@ func (m model) searchDropdown() string {
 
 	var lines []string
 	list := m.curList()
+	for i, term := range m.suggestions() {
+		line := dim.Render("  " + ansi.Truncate(term, iw-2, "…"))
+		if m.sInput && i == m.sSug {
+			line = lipgloss.NewStyle().Background(selBg).Render(pad(pink.Render("▸ ")+colored(fgBright, false, ansi.Truncate(term, iw-2, "…")), iw))
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) > 0 {
+		lines = append(lines, colored(borderDim, false, " "+strings.Repeat("─", max(0, iw-2))))
+	}
 	switch {
 	case m.sBusy && !empty:
 		lines = append(lines, dim.Render(" searching…"))
+	case len(list) == 0 && len(lines) > 0:
 	case len(list) == 0:
 		lines = append(lines, faint.Render(" no results — enter to search"))
 	default:
@@ -161,7 +192,7 @@ func (m model) searchDropdown() string {
 			lines = append(lines, line)
 		}
 	}
-	hint := faint.Render(" ↵ open · ↑↓ · a queue · A next · esc")
+	hint := faint.Render(" ↵ open · ↑↓ · m menu · a queue · A next · esc")
 	if m.note != "" {
 		hint = dim.Render(" " + m.note)
 	}
@@ -170,7 +201,7 @@ func (m model) searchDropdown() string {
 		lines[i] = pad(lines[i], iw)
 	}
 	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+		Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 
@@ -213,6 +244,7 @@ func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 	x := msg.X - m.tabsWidth() - 1 // inside the border
 	row := msg.Y - tabBarH
+	sug := m.sugRows() // the results start below the suggestions
 	height := 0
 	if drop := m.searchDropdown(); drop != "" {
 		height = lipgloss.Height(drop)
@@ -228,12 +260,20 @@ func (m model) searchMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if inside {
 			m.sInput, m.sSel = false, min(m.sSel+1, max(0, len(m.curList())-1))
 		}
+	case tea.MouseButtonRight:
+		i := m.searchStart() + row - dropResultsRow - sug
+		if inside && row >= dropResultsRow+sug && !m.sBusy && i < m.searchStart()+m.searchRows() && i < len(m.curList()) {
+			m.sInput, m.sSel = false, i
+			return m.openSongMenu()
+		}
 	case tea.MouseButtonLeft:
 		switch {
 		case !inside:
 			m.searchOpen = false
-		case row >= dropResultsRow && !m.sBusy:
-			i := m.searchStart() + row - dropResultsRow
+		case row >= dropResultsRow && row < dropResultsRow+sug-1:
+			return m.useSuggestion(row - dropResultsRow)
+		case row >= dropResultsRow+sug && !m.sBusy:
+			i := m.searchStart() + row - dropResultsRow - sug
 			if i < m.searchStart()+m.searchRows() {
 				return m.playResult(i)
 			}

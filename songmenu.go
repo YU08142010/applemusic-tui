@@ -4,6 +4,7 @@ package main
 // new one, and t for the sleep timer.
 
 import (
+	"errors"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -18,6 +19,7 @@ const (
 	menuPlaylists
 	menuName // typing the name of a new playlist
 	menuSleep
+	menuInfo
 )
 
 // What a row of the song menu does.
@@ -30,6 +32,10 @@ const (
 	actRemoveFromPlaylist
 	actRemove
 	actDeletePlaylist
+	actInfo
+	actGoAlbum
+	actGoArtist
+	actRule // a line between parts of the menu, never chosen
 )
 
 const (
@@ -47,6 +53,7 @@ type popupMenu struct {
 	list     *engine.ListStatus // of an album or playlist
 	lists    []engine.Track     // the playlists, nil until read
 	name     string
+	info     *engine.SongInfo // nil until read
 }
 
 type (
@@ -61,6 +68,11 @@ type (
 		status engine.ListStatus
 		err    error
 	}
+	songInfoMsg struct {
+		id   string
+		info engine.SongInfo
+		err  error
+	}
 	playlistsMsg struct {
 		items []engine.Track
 		err   error
@@ -70,13 +82,24 @@ type (
 // selected is what the menu is about: the song, album or playlist under the
 // cursor, else the playing song. playlist is the open one the song is in.
 func (m model) selected() (t engine.Track, playlist string) {
+	if m.searchOpen {
+		list := m.curList()
+		if m.sInput || m.sSel < 0 || m.sSel >= len(list) {
+			return t, ""
+		}
+		switch t = list[m.sSel]; t.Kind {
+		case "song", "album", "playlist":
+			return t, ""
+		}
+		return engine.Track{}, ""
+	}
 	var l *libraryView
 	switch {
 	case m.focus != focusQueue:
 	case m.pageHasKeys() && m.page.open:
 		l = &m.page
 	case m.pageHasKeys():
-		if t, ok := m.artist.chosen(); ok {
+		if t, ok := m.artist.chosen(); ok && t.Kind != "artist" {
 			return t, ""
 		}
 	case m.lib.open:
@@ -108,7 +131,8 @@ func (m model) selected() (t engine.Track, playlist string) {
 
 func (m model) openSongMenu() (model, tea.Cmd) {
 	song, playlist := m.selected()
-	if song.ID == "" {
+	// a live station is no song to add, mark or make a station of
+	if song.ID == "" || song.Kind == "station" || (m.st.Live && song.ID == m.st.Now.ID) {
 		return m, nil
 	}
 	m.menu = &popupMenu{kind: menuSong, song: song, playlist: playlist}
@@ -129,6 +153,29 @@ func (m model) openSongMenu() (model, tea.Cmd) {
 		}
 		return songStatusMsg{id: song.ID, status: s, own: own, err: err}
 	}
+}
+
+// isRule is whether that row of the song menu is the line between its parts.
+func (p popupMenu) isRule(m model, row int) bool {
+	if p.kind != menuSong {
+		return false
+	}
+	e := p.entries(m)
+	return row >= 0 && row < len(e) && e[row].act == actRule
+}
+
+// openRowMenu is a right click on a row of a list: nothing to offer for an
+// artist or a station.
+func (m model) openRowMenu(l *libraryView) (tea.Model, tea.Cmd) {
+	list, i := l.entries(), l.cursorAt()
+	if i >= 0 && i < len(list) {
+		switch list[i].Kind {
+		case "song", "album", "playlist":
+		default:
+			return m, nil
+		}
+	}
+	return m.openSongMenu()
 }
 
 // entry is a row of the song menu.
@@ -159,14 +206,17 @@ func (p popupMenu) entries(m model) []entry {
 	if m.favs[p.song.ID] {
 		fav = "Unfavorite"
 	}
-	out := []entry{{add, actAdd}, {fav, actFavorite}, {"Add to Playlist…", actPlaylist}, {"Start Station", actStation}}
+	out := []entry{
+		{"Go to Album", actGoAlbum}, {"Go to Artist", actGoArtist}, {"", actRule},
+		{add, actAdd}, {fav, actFavorite}, {"Add to Playlist…", actPlaylist}, {"Start Station", actStation},
+	}
 	if p.status != nil && p.own && strings.HasPrefix(p.song.ID, "i.") {
 		out = append(out, entry{"Remove from Playlist", actRemoveFromPlaylist})
 	}
 	if p.status != nil && p.status.LibraryID != "" {
 		out = append(out, entry{"Remove from Library", actRemove})
 	}
-	return out
+	return append(out, entry{"Song Info", actInfo})
 }
 
 func (m *model) openSleepMenu() { m.menu = &popupMenu{kind: menuSleep} }
@@ -198,6 +248,36 @@ func (m *model) gotListStatus(msg listStatusMsg) {
 	menu := *m.menu
 	menu.list = &msg.status
 	m.menu = &menu
+}
+
+func (m *model) gotSongInfo(msg songInfoMsg) {
+	if m.menu == nil || m.menu.kind != menuInfo || m.menu.song.ID != msg.id {
+		return
+	}
+	if msg.err != nil {
+		m.note, m.noteAt = msg.err.Error(), m.t
+		m.menu = nil
+		return
+	}
+	menu := *m.menu
+	menu.info = &msg.info
+	m.menu = &menu
+}
+
+// infoLines are what is known about the song, a line each.
+func (p popupMenu) infoLines(m model) []string {
+	if p.info == nil {
+		return []string{colored(fgDim, false, "   "+m.spinner()+" loading…")}
+	}
+	var out []string
+	for _, f := range [][2]string{
+		{"Album", p.info.Album}, {"Released", p.info.Released}, {"Genre", p.info.Genre}, {"Composer", p.info.Composer},
+	} {
+		if f[1] != "" {
+			out = append(out, " "+colored(fgFaint, false, pad(f[0], 10))+colored(fgBright, false, ansi.Truncate(f[1], menuWidth-12, "…")))
+		}
+	}
+	return out
 }
 
 func (m *model) gotPlaylists(msg playlistsMsg) {
@@ -263,11 +343,16 @@ func (m model) menuBox() string {
 	lines := []string{"", " " + colored(fgBright, true, ansi.Truncate(title, menuWidth-2, "…")), ""}
 	if p.kind == menuName {
 		lines = append(lines, " "+colored(accentHi, false, "▸ ")+colored(fgBright, false, p.typed()))
+	} else if p.kind == menuInfo {
+		lines = append(lines, p.infoLines(m)...)
 	} else {
 		rows, start := m.menuWindow()
 		for i, label := range rows {
 			label = ansi.Truncate(label, menuWidth-4, "…")
 			line := colored(fgDim, false, "   "+label)
+			if p.isRule(m, start+i) {
+				line = " " + colored(borderDim, false, strings.Repeat("─", menuWidth-2))
+			}
 			if start+i == p.sel {
 				line = lipgloss.NewStyle().Background(selBg).Render(pad(colored(accentHi, false, " ▸ ")+colored(fgBright, false, label), menuWidth))
 			}
@@ -278,7 +363,7 @@ func (m model) menuBox() string {
 	for i := range lines {
 		lines[i] = pad(lines[i], menuWidth)
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+	return lipgloss.NewStyle().Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 
@@ -326,12 +411,24 @@ func (m model) updateMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.menu = &p
 		return m, nil
 	}
+	if p.kind == menuInfo {
+		if key == "enter" || key == "m" {
+			m.menu = nil
+		}
+		return m, nil
+	}
 	n := len(p.rows(m))
 	switch key {
 	case "up", "k":
 		p.sel = max(0, p.sel-1)
+		if p.isRule(m, p.sel) {
+			p.sel--
+		}
 	case "down", "j":
 		p.sel = min(n-1, p.sel+1)
+		if p.isRule(m, p.sel) {
+			p.sel++
+		}
 	case "m", "t":
 		m.menu = nil
 		return m, nil
@@ -376,6 +473,14 @@ func (m model) chooseRow() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch rows[p.sel].act {
+		case actGoAlbum, actGoArtist:
+			artist := rows[p.sel].act == actGoArtist
+			m.menu = nil
+			m.note, m.noteAt = "opening…", m.t
+			return m, func() tea.Msg {
+				links, err := eng.SongLinks(song.ID)
+				return songLinksMsg{links, artist, err}
+			}
 		case actRemoveFromPlaylist:
 			return m.ask(deletion{kind: "song", id: song.ID, playlist: p.playlist, name: song.Title,
 				before: "Remove “", after: "” from Playlist?"}), nil
@@ -411,6 +516,12 @@ func (m model) chooseRow() (tea.Model, tea.Cmd) {
 				}
 				return nil
 			}
+		case actInfo:
+			m.menu = &popupMenu{kind: menuInfo, song: song}
+			return m, func() tea.Msg {
+				info, err := eng.SongInfo(song.ID)
+				return songInfoMsg{song.ID, info, err}
+			}
 		case actPlaylist:
 			m.menu = &popupMenu{kind: menuPlaylists, song: song}
 			return m, func() tea.Msg {
@@ -427,6 +538,35 @@ func (m model) chooseRow() (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+type songLinksMsg struct {
+	links  engine.SongLinks
+	artist bool
+	err    error
+}
+
+// gotSongLinks opens the album or artist a song came from, on the right as
+// from a search.
+func (m model) gotSongLinks(msg songLinksMsg) (model, tea.Cmd) {
+	err := msg.err
+	switch {
+	case err != nil:
+	case msg.artist && msg.links.ArtistID == "":
+		err = errors.New("no artist listed for this song")
+	case !msg.artist && msg.links.Album.ID == "":
+		err = errors.New("no album listed for this song")
+	}
+	if err != nil {
+		m.note, m.noteAt = err.Error(), m.t
+		return m, nil
+	}
+	m.note, m.eqOpen, m.searchOpen = "", false, false
+	if msg.artist {
+		return m.openArtist(msg.links.ArtistID)
+	}
+	m.artist = nil
+	return m.openPage(msg.links.Album)
 }
 
 type favoriteFailedMsg struct {
@@ -458,11 +598,18 @@ func (m model) menuMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.menu = nil
 			return m, nil
 		}
-		if m.menu.kind == menuName {
+		switch m.menu.kind {
+		case menuName:
+			return m, nil
+		case menuInfo:
+			m.menu = nil
 			return m, nil
 		}
 		rows, start := m.menuWindow()
 		if row := msg.Y - top - menuTop; row >= 0 && row < len(rows) {
+			if m.menu.isRule(m, start+row) {
+				return m, nil
+			}
 			p := *m.menu
 			p.sel = start + row
 			m.menu = &p

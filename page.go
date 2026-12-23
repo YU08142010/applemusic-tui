@@ -94,12 +94,14 @@ func (m model) artistEnter() (tea.Model, tea.Cmd) {
 		return m, nil
 	case t.Kind == "album":
 		return m.openPage(t)
+	case t.Kind == "artist":
+		return m.openArtist(t.ID)
 	}
 	songs := make([]libEntry, len(m.artist.page.TopSongs))
 	for i, s := range m.artist.page.TopSongs {
 		songs[i] = libEntry{LibraryItem: engine.LibraryItem{Track: s}}
 	}
-	return m.playLibrary(songs, m.artist.sel, m.artist.page.Name+" Top Songs")
+	return m.playLibrary(songs, m.artist.song(), m.artist.page.Name+" Top Songs")
 }
 
 func (m model) rightHints() string {
@@ -143,9 +145,10 @@ func (m model) pageMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 	case tea.MouseButtonWheelDown:
 		m.pageLeft, m.focus = false, focusQueue
 		m.moveRight(1)
-	case tea.MouseButtonLeft:
+	case tea.MouseButtonLeft, tea.MouseButtonRight:
+		menu := msg.Button == tea.MouseButtonRight
 		switch {
-		case row == -1:
+		case row == -1 && !menu:
 			m.closeTop()
 		case row >= 0 && row < lay.queueRows():
 			if m.page.open {
@@ -166,6 +169,15 @@ func (m model) pageMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 				m.artist.sel = entries[row]
 			}
 			m.pageLeft, m.focus = false, focusQueue
+			if menu {
+				if m.page.open {
+					return m.openRowMenu(&m.page)
+				}
+				if t, ok := m.artist.chosen(); !ok || t.Kind == "artist" {
+					return m, nil
+				}
+				return m.openSongMenu()
+			}
 			return m.rightEnter()
 		}
 	}

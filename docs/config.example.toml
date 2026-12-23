@@ -23,7 +23,25 @@ scroll_titles = true    # false cuts long names with "…" instead of scrolling
 confirm_quit = true     # false makes "q" quit without asking
 notify = true           # a desktop notification for each new song (notify-send)
 
+# Panels of the Player tab. Whatever is left takes the room of a hidden one;
+# with both the visualizer and the lyrics hidden, show_queue has no effect.
+show_queue = true
+show_lyrics = true
+queue_width = 42        # the left column of either tab, in percent of the screen (25 to 60)
+border = "rounded"      # "rounded", "square", "double" or "none"
+time = "total"          # after the progress bar: "total" or "remaining"
+show_hints = true       # the key hints at the bottom right
+# The library's sections and their order, all of them by default. They are the
+# names its menu shows.
+# library = ["Playlists", "Albums", "Songs"]
+# start_section = "Albums"
+scroll_speed = "normal" # long names: "slow", "normal" or "fast"; needs scroll_titles
+volume_step = 5         # what the up and down arrows change the volume by (1 to 50)
+nerd_icons = true       # false marks explicit songs with a plain E
+mouse = true
+
 [visualizer]
+enabled = true # false hides it, and with it the pulse
 peaks = true   # falling peak markers above the spectrum bars
 pulse = true   # accent brightness pulses with the bass
 
@@ -63,6 +81,9 @@ terminal_sign_in = true
 # true lets Apple Music append recommended tracks when the queue runs out (the
 # web player's autoplay). Off by default: a playlist plays only its own tracks.
 autoplay = false
+# The last queue, song and position come back, stopped, at the next start.
+# Stations are not kept.
+resume = true
 # How far the left and right arrows seek.
 seek_seconds = 5
 

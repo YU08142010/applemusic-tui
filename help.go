@@ -25,12 +25,14 @@ func transportHints(focus int) string {
 	switch focus {
 	case focusPlayer:
 		return "←→ seek · ↑↓ volume · n/p track · v viz · ? keys "
+	case focusLyrics:
+		return "↑↓ line · ↵ seek · tab next · ? keys "
 	}
-	return "↑↓ select · ↵ play · / search · space pause · ? keys "
+	return "↑↓ select · ↵ play · m menu · / search · space pause · ? keys "
 }
 
 // libraryHints are for the panels of the Library tab.
-const libraryHints = "↑↓ select · ↵ open · f filter · A next · esc back · l player · ? keys "
+const libraryHints = "↑↓ select · ↵ open · m menu · f filter · A next · esc back · 1 player · ? keys "
 
 // fitHints picks the longest form that fits whole in the space left beside the
 // track title. Truncating instead would cut mid-word and, worse, silently.
@@ -68,14 +70,14 @@ var helpSections = []helpSection{
 		{"j k", "move"},
 		{"Enter", "play / open"},
 		{"Esc", "back / close"},
-		{"l", "library"},
+		{"←→ h l", "menu / list"},
+		{"1 2", "tabs"},
 		{"f", "filter"},
 	}},
 	{"SONG", []helpEntry{
 		{"m", "song menu"},
 		{"A", "play next"},
 		{"a", "play last"},
-		{"g", "album / artist"},
 		{"x", "remove"},
 		{"Shift ↑↓", "reorder"},
 	}},
@@ -189,11 +191,11 @@ func (m model) helpView() string {
 
 	edge := func(s string) string { return colored(accent, false, s) }
 	title := " KEYS "
-	lines := []string{edge("╭─") + colored(accentHi, true, title) +
-		edge(strings.Repeat("─", max(0, inner-1-width(title)))+"╮")}
+	lines := []string{edge(borderStyle.TopLeft+borderStyle.Top) + colored(accentHi, true, title) +
+		edge(strings.Repeat(borderStyle.Top, max(0, inner-1-width(title)))+borderStyle.TopRight)}
 	for _, l := range body {
-		lines = append(lines, edge("│")+l+edge("│"))
+		lines = append(lines, edge(borderStyle.Left)+l+edge(borderStyle.Right))
 	}
-	lines = append(lines, edge("╰"+strings.Repeat("─", inner)+"╯"))
+	lines = append(lines, edge(borderStyle.BottomLeft+strings.Repeat(borderStyle.Bottom, inner)+borderStyle.BottomRight))
 	return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, strings.Join(lines, "\n"))
 }

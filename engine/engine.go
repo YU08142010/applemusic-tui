@@ -43,6 +43,7 @@ type State struct {
 	QueuePos     int
 	EQ           bool   // the Web Audio EQ graph is attached to the current <audio> element
 	Err          string // last swallowed action rejection, read-and-clear
+	Station      bool   // the queue is a station's, which is Apple's to fill
 }
 
 type windowController interface {
@@ -509,6 +510,7 @@ func (e *Engine) State() (State, error) {
 		Volume       int       `json:"volume"`
 		Shuffle      bool      `json:"shuffle"`
 		Live         bool      `json:"live"`
+		Station      bool      `json:"station"`
 		Repeat       int       `json:"repeat"`
 		Now          *jsTrack  `json:"now"`
 		QueuePos     int       `json:"queuePos"`
@@ -525,6 +527,7 @@ func (e *Engine) State() (State, error) {
 		Pos:          time.Duration(raw.Pos * float64(time.Second)),
 		Dur:          time.Duration(raw.Dur * float64(time.Second)),
 		Volume:       raw.Volume, Shuffle: raw.Shuffle, Live: raw.Live, Repeat: raw.Repeat,
+		Station:  raw.Station,
 		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err,
 	}
 	if raw.Now != nil {
@@ -662,6 +665,14 @@ func (e *Engine) Search(term string) ([]Track, error) {
 		return nil, err
 	}
 	return tracks(raw), nil
+}
+
+// Suggestions is what Apple offers to search for, given the start of it.
+func (e *Engine) Suggestions(term string) ([]string, error) {
+	var out []string
+	err := e.api(&out, `const b = await ask('/v1/catalog/' + sf + '/search/suggestions', { term: %s, kinds: 'terms', limit: 5 });
+      return ((b.results || {}).suggestions || []).map((s) => s.searchTerm || s.displayTerm).filter(Boolean);`, term)
+	return out, err
 }
 
 // Account is who the browser profile is signed in as. Name and Handle are empty

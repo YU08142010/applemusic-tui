@@ -55,14 +55,14 @@ func TestSongMenu(t *testing.T) {
 	if !m.favs["3"] {
 		t.Error("the star was not remembered")
 	}
-	m, cmd = typeKeys(t, m, "down", "enter")
+	m, cmd = typeKeys(t, m, "down", "down", "down", "enter")
 	if m.menu != nil || cmd == nil || m.favs["3"] {
 		t.Errorf("unfavorite: menu %v, star %v", m.menu, m.favs["3"])
 	}
 	// adding what is there already does nothing
 	m, _ = typeKeys(t, m, "m")
 	m = feed(m, songStatusMsg{id: "3", status: engine.SongStatus{InLibrary: true}})
-	if m, cmd = typeKeys(t, m, "enter"); cmd != nil || m.menu == nil {
+	if m, cmd = typeKeys(t, m, "down", "down", "enter"); cmd != nil || m.menu == nil {
 		t.Error("added again")
 	}
 	if m, _ = typeKeys(t, m, "esc"); m.menu != nil {
@@ -72,7 +72,7 @@ func TestSongMenu(t *testing.T) {
 
 func TestAddToPlaylistAndNameANewOne(t *testing.T) {
 	m := featModel(t)
-	m, cmd := typeKeys(t, m, "m", "down", "down", "enter")
+	m, cmd := typeKeys(t, m, "m", "down", "down", "down", "down", "enter")
 	if cmd == nil {
 		t.Fatal("playlists were not asked for")
 	}
@@ -262,18 +262,6 @@ func TestStoreSections(t *testing.T) {
 	if cmd == nil || m.loading != "Apple Music 1" || m.source != "Apple Music 1" {
 		t.Fatalf("station: %q %q", m.loading, m.source)
 	}
-
-	// a chart's songs queue without the albums listed under them
-	m = libModel(t, 100, 34)
-	m = feed(m, libraryListMsg{sec: secCharts, items: []engine.LibraryItem{
-		{Track: engine.Track{ID: "1", Title: "Hit", Kind: "song"}, Group: "Songs"},
-		{Track: engine.Track{ID: "2", Title: "Big Album", Kind: "album"}, Group: "Albums"}}})
-	x, y = find(t, m, "Charts")
-	m = click(m, x, y)
-	m, _ = typeKeys(t, m, "enter")
-	if list := songsOnly(m.lib.entries(), 0); len(list) != 1 {
-		t.Errorf("queued %d", len(list))
-	}
 }
 
 func TestLiveStationOnTheTransport(t *testing.T) {
@@ -302,7 +290,7 @@ func TestFailedActionsSayWhy(t *testing.T) {
 // says what was true before it.
 func TestALateStatusLeavesTheStarAlone(t *testing.T) {
 	m := featModel(t)
-	m, _ = typeKeys(t, m, "m", "down", "enter")
+	m, _ = typeKeys(t, m, "m", "down", "down", "down", "enter")
 	m = feed(m, songStatusMsg{id: "1"})
 	if !m.favs["1"] {
 		t.Error("the star went out")
@@ -319,19 +307,15 @@ func TestALongNoteIsCutNotDropped(t *testing.T) {
 
 func TestPopupClicksLandOnTheRowClicked(t *testing.T) {
 	m := featModel(t)
-	g, _ := typeKeys(t, m, "g")
+	g, _ := typeKeys(t, m, "m")
 	x, y := find(t, g, "Go to Album")
-	next, _ := g.clickGoMenu(x, y)
-	if after := next.(model); after.goMenu != nil || !strings.Contains(after.note, "opening") {
-		t.Fatalf("%+v %q", after.goMenu, after.note)
+	if after := click(g, x, y); after.menu != nil || !strings.Contains(after.note, "opening") {
+		t.Fatalf("%+v %q", after.menu, after.note)
 	}
-	for row, label := range goChoices {
-		x, y := find(t, g, label)
-		_, cmd := g.clickGoMenu(x, y)
-		_, top := dialogOrigin(g.w, g.h, g.goMenuBox())
-		if cmd == nil || y-top-goMenuRow != row {
-			t.Errorf("%s: row %d", label, y-top-goMenuRow)
-		}
+	x, y = find(t, g, "Go to Artist")
+	y++ // the rule stands under it
+	if after := click(g, x, y); after.menu == nil {
+		t.Error("a click on the rule closed the menu")
 	}
 	s, _ := typeKeys(t, m, "t")
 	x, y = find(t, s, "30 min")

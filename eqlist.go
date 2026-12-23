@@ -101,7 +101,7 @@ func (m model) eqList() string {
 	for i := range lines {
 		lines[i] = pad(lines[i], eqListWidth)
 	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).
+	return lipgloss.NewStyle().Border(borderStyle).BorderForeground(accent).
 		Render(strings.Join(lines, "\n"))
 }
 
