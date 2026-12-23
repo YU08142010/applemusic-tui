@@ -11,13 +11,15 @@ import (
 	"github.com/YU08142010/applemusic-tui/engine"
 )
 
-// No test may write into the real config directory.
+// No test may write into the real config directory, nor reach the desktop's
+// session bus: with one, a ready player publishes MPRIS and returns a command more.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "amtui-test")
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv("AMTUI_CONFIG_DIR", dir)
+	os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

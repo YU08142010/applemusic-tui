@@ -60,10 +60,24 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Test
-        run: make test
+        shell: bash
+        run: |
+          if ! make test 2>&1 | tee test.log; then
+            # Failures show as annotations, readable without opening the log.
+            grep -E -A3 '^ *--- FAIL|^panic:' test.log | head -40 |
+              sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
 
       - name: Test with the race detector
-        run: make test-race
+        shell: bash
+        run: |
+          if ! make test-race 2>&1 | tee test.log; then
+            # Failures show as annotations, readable without opening the log.
+            grep -E -A3 '^ *--- FAIL|^panic:' test.log | head -40 |
+              sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
 
       - name: Build and package every target
         run: make dist VERSION=ci
