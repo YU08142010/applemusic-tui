@@ -87,12 +87,7 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "a", "A":
 		if !m.sInput {
 			if m.sSel < len(list) && list[m.sSel].Kind != "artist" {
-				r := list[m.sSel]
-				if msg.String() == "A" {
-					return m.playNext(r, nil, eng.CatalogTracks)
-				}
-				m.note, m.noteAt = "added to queue: "+r.Title, m.t
-				return m, doCmd(func() error { return eng.QueueLater(r.Kind, r.ID) })
+				return m.addToQueue(msg.String() == "a", list[m.sSel], nil, eng.CatalogTracks)
 			}
 		} else {
 			m.sQuery += msg.String()

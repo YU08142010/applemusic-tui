@@ -53,7 +53,7 @@ type helpSection struct {
 var helpSections = []helpSection{
 	{"PLAYBACK", []helpEntry{
 		{"space", "play / pause"},
-		{"n / p", "next / prev track"},
+		{"n / p", "next / back"},
 		{"← →", "seek −5 s / +5 s"},
 		{"↑ ↓", "volume down / up"},
 		{"s", "shuffle on / off"},
@@ -64,23 +64,22 @@ var helpSections = []helpSection{
 		{"tab", "cycle focus"},
 		{"j k / ↑ ↓", "move selection"},
 		{"↵", "play / open"},
-		{"A", "play next"},
-		{"← →", "play / shuffle"},
+		{"A / a", "play next / last"},
 		{"l", "player / library"},
 		{"esc", "back / close list"},
 	}},
 	{"IN SEARCH", []helpEntry{
 		{"↵", "search / open"},
-		{"esc", "close"},
-		{"a / A", "queue end / next"},
 	}},
 	{"LOOK", []helpEntry{
 		{"v", "bars/torus/sphere"},
 		{"Q", "equalizer"},
 	}},
 	{"OTHER", []helpEntry{
+		{"x", "remove from queue"},
+		{"g", "album / artist"},
 		{"?", "this help"},
-		{"a", "account, sign out"},
+		{"u", "account, sign out"},
 		{"R", "reload web player"},
 		{"q", "quit (asks first)"},
 	}},

@@ -37,7 +37,7 @@ player through MusicKit:
   to play next and the rest kept apart. Jump to any track, append to it, or play
   a song, album or playlist next. Replacing the queue while songs are waiting to
   play next asks first.
-- **Albums and playlists** — opened with their cover, `Play` and `Shuffle`, and
+- **Albums and playlists** — opened with their cover, `Play` and `Shuffle` (marked while shuffle is on), and
   albums in track order, disc by disc.
 - **Live visualizer** — what is actually playing: the PCM of amtui's own
   browser, without the sound of other applications, through a
@@ -135,15 +135,18 @@ Run the test suite with `make test`, or `make verify` for the full check.
 | Key | Action |
 | --- | --- |
 | `Space` | Play / pause |
-| `n` / `p` | Next / previous track |
+| `n` / `p` | Next track / start the song again, or the previous one in its first 3 seconds |
 | `l` | Switch between the Player and Library tabs |
 | `Tab` | Switch focus between the panels and the transport |
 | `j` `k` / `↓` `↑` | Panels: move selection · Transport: system volume down / up |
 | `Enter` | Queue: play the selected track · Library: open, or play the list from the selected song |
 | `Esc` | Close what was opened from search · Library: back one level |
 | `←` / `→` | Transport: seek −5 s / +5 s · Album or playlist: move between `Play` and `Shuffle` |
-| `A` | Play the selected song, album or playlist next |
-| `s` | Toggle shuffle |
+| `A` / `a` | Play the selected song, album or playlist next / last |
+| `x` | Queue: remove the selected upcoming song |
+| `g` | Go to the album or artist of the selected or playing song |
+| `u` | Account and sign out |
+| `s` | Toggle shuffle; songs chosen to play next stay next |
 | `r` | Cycle repeat mode |
 | `?` | Show every key |
 | `v` | Cycle visualizer: bars → torus → sphere |

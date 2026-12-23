@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ type Track struct {
 	Duration                 time.Duration
 	Art                      string // artwork URL template with {w}/{h} placeholders
 	Next                     bool   // chosen to be played next, in a queue
+	Last                     bool   // added to the end of a queue by hand
 }
 
 type State struct {
@@ -446,6 +448,7 @@ type jsTrack struct {
 	DurMs  int    `json:"durMs"`
 	Art    string `json:"art"`
 	Next   bool   `json:"next"`
+	Last   bool   `json:"last"`
 }
 
 func (t jsTrack) track() Track {
@@ -454,6 +457,7 @@ func (t jsTrack) track() Track {
 		Duration: time.Duration(t.DurMs) * time.Millisecond,
 		Art:      t.Art,
 		Next:     t.Next,
+		Last:     t.Last,
 	}
 }
 
@@ -508,7 +512,6 @@ func (e *Engine) State() (State, error) {
 // then resumes through the ladder in playPauseJS.
 func (e *Engine) PlayPause() error     { return e.do(playPauseJS) }
 func (e *Engine) Next() error          { return e.do(fmt.Sprintf(skipJS, 1)) }
-func (e *Engine) Prev() error          { return e.do(fmt.Sprintf(skipJS, -1)) }
 func (e *Engine) ToggleShuffle() error { return e.do(shuffleJS) }
 func (e *Engine) CycleRepeat() error   { return e.do(repeatJS) }
 func (e *Engine) JumpTo(i int) error   { return e.do(fmt.Sprintf(jumpJS, i)) }
@@ -517,6 +520,16 @@ func (e *Engine) SeekTo(d time.Duration) error {
 }
 func (e *Engine) SetVolume(v int) error {
 	return e.do(fmt.Sprintf(volumeJS, float64(min(max(v, 0), 100))/100))
+}
+
+// RestartAfter is how far into a song Prev starts it again instead of going
+// back.
+const RestartAfter = 3 * time.Second
+
+// Prev starts the song again, or goes to the one before near its start.
+func (e *Engine) Prev() error {
+	return e.do(fmt.Sprintf(prevTmpl, int(RestartAfter/time.Second),
+		fmt.Sprintf(seekJS, 0.0), fmt.Sprintf(skipJS, -1)))
 }
 
 // eqPreampDB is the anti-clip preamp: pull everything down by the loudest
@@ -551,11 +564,58 @@ func (e *Engine) Play(kind, id string) error {
 
 // QueueSongsNext puts these songs, in this order, after the current one.
 func (e *Engine) QueueSongsNext(ids []string) error {
+	return e.queueSongs("playNext", "__amtuiNext", ids)
+}
+
+// QueueSongsLast puts these songs at the end of the queue.
+func (e *Engine) QueueSongsLast(ids []string) error {
+	return e.queueSongs("playLater", "__amtuiLast", ids)
+}
+
+func (e *Engine) queueSongs(method, mark string, ids []string) error {
 	list, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	return e.do(fmt.Sprintf(queueNextJS, list))
+	return e.do(fmt.Sprintf(queueAddJS, method, list, mark))
+}
+
+// RemoveFromQueue takes out the song at i, if it is still id and yet to play.
+func (e *Engine) RemoveFromQueue(i int, id string) error {
+	return e.do(fmt.Sprintf(removeJS, i, jsStr(id)))
+}
+
+// SongLinks is where a song comes from.
+type SongLinks struct {
+	Album    Track // empty ID if none is listed
+	ArtistID string
+}
+
+// SongLinks reads the album and artist of a catalog or library song. It takes no
+// lock, so playback controls never wait on it.
+func (e *Engine) SongLinks(id string) (SongLinks, error) {
+	tctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	var raw string
+	if err := chromedp.Run(tctx, chromedp.Evaluate(fmt.Sprintf(linksJS, jsStr(id)), &raw, awaitPromise)); err != nil {
+		return SongLinks{}, err
+	}
+	var res struct {
+		Artist string   `json:"artist"`
+		Album  *jsTrack `json:"album"`
+		Err    string   `json:"err"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return SongLinks{}, err
+	}
+	if res.Err != "" {
+		return SongLinks{}, errors.New(res.Err)
+	}
+	out := SongLinks{ArtistID: res.Artist}
+	if res.Album != nil {
+		out.Album = res.Album.track()
+	}
+	return out, nil
 }
 
 // SetShuffle turns shuffle on or off.
@@ -565,13 +625,6 @@ func (e *Engine) SetShuffle(on bool) error {
 		mode = 1
 	}
 	return e.do(fmt.Sprintf(setShuffleJS, mode))
-}
-
-func (e *Engine) QueueLater(kind, id string) error {
-	if !kinds[kind] {
-		return fmt.Errorf("unknown kind %q", kind)
-	}
-	return e.do(fmt.Sprintf(queueJS, "playLater", kind, jsStr(id)))
 }
 
 // Search queries the full Apple Music catalog for songs, albums, playlists and

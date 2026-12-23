@@ -14,26 +14,48 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YU08142010/applemusic-tui/engine"
 )
 
 // buttonsRow marks the row of a listRow that holds Play and Shuffle.
 const buttonsRow = -2
 
 const (
-	playLabel    = "[ ▶ Play ]"
-	shuffleLabel = "[ ⇄ Shuffle ]"
-	buttonGap    = 3
+	playLabel = "[ ▶ Play ]"
+	buttonGap = 3
 )
+
+// shuffleLabel is the Shuffle button, marked while the player is shuffling.
+func shuffleLabel(on bool) string {
+	if on {
+		return "[ ⇄ Shuffle ● ]"
+	}
+	return "[ ⇄ Shuffle ]"
+}
 
 type listArtMsg struct {
 	id  string
 	img image.Image
 }
 
-// hasButtons is whether what is open is an album or playlist, which has a cover
-// and buttons above its songs.
-func (l libraryView) hasButtons() bool {
+// hasCover is whether what is open is an album or playlist.
+func (l libraryView) hasCover() bool {
 	return l.level == levelOpen && (l.opened.Kind == "album" || l.opened.Kind == "playlist")
+}
+
+// hasButtons is whether Play and Shuffle stand above the list: over any list of
+// songs.
+func (l libraryView) hasButtons() bool {
+	return l.level == levelOpen || l.sec == secSongs
+}
+
+// whole is what Play and Shuffle play all of.
+func (l libraryView) whole() engine.Track {
+	if l.level == levelOpen {
+		return l.opened.Track
+	}
+	return engine.Track{Title: "Songs"}
 }
 
 // top is the lowest the cursor goes: -1 is the buttons.
@@ -51,7 +73,7 @@ func (l libraryView) coverCmd() tea.Cmd {
 		art = l.tracks[0].Art
 	}
 	url := artworkURL(art, artworkPx)
-	if !l.hasButtons() || url == "" {
+	if !l.hasCover() || url == "" {
 		return nil
 	}
 	id := l.opened.ID
@@ -81,9 +103,10 @@ func (l libraryView) artist() string {
 	return l.opened.Artist
 }
 
-// buttonColumns are where the two buttons start in a w wide panel.
+// buttonColumns are where the two buttons start in a w wide panel. They stay
+// put when the mark comes and goes.
 func buttonColumns(w int) (play, shuffle int) {
-	play = max(0, (w-width(playLabel)-buttonGap-width(shuffleLabel))/2)
+	play = max(0, (w-width(playLabel)-buttonGap-width(shuffleLabel(false)))/2)
 	return play, play + width(playLabel) + buttonGap
 }
 
@@ -93,6 +116,26 @@ func (m model) headerRows(l libraryView, focused bool, w, h int) []listRow {
 	text := func(s string) { out = append(out, listRow{entry: -1, text: s}) }
 	center := func(s string, n int) { text(strings.Repeat(" ", max(0, (w-n)/2)) + s) }
 
+	if l.hasCover() {
+		m.coverRows(l, w, h, text, center)
+	}
+
+	button := func(label string, chosen bool) string {
+		st := lipgloss.NewStyle().Foreground(fgDim).Background(selBg)
+		if chosen && focused && l.cursorAt() < 0 {
+			st = lipgloss.NewStyle().Foreground(fgBright).Background(accent).Bold(true)
+		}
+		return st.Render(label)
+	}
+	play, _ := buttonColumns(w)
+	out = append(out, listRow{entry: buttonsRow, text: strings.Repeat(" ", play) +
+		button(playLabel, !l.shuf) + strings.Repeat(" ", buttonGap) + button(shuffleLabel(m.st.Shuffle), l.shuf)})
+	text("")
+	return out
+}
+
+// coverRows are the cover, title and line about an album or playlist.
+func (m model) coverRows(l libraryView, w, h int, text func(string), center func(string, int)) {
 	if rows := min(w*36/49/2, h*2/5); rows >= 4 {
 		cols := rows * 2
 		cover := placeholderTile(cols, rows)
@@ -125,19 +168,6 @@ func (m model) headerRows(l libraryView, focused bool, w, h int) []listRow {
 		center(colored(fgFaint, false, s), width(s))
 	}
 	text("")
-
-	button := func(label string, chosen bool) string {
-		st := lipgloss.NewStyle().Foreground(fgDim).Background(selBg)
-		if chosen && focused && l.cursorAt() < 0 {
-			st = lipgloss.NewStyle().Foreground(fgBright).Background(accent).Bold(true)
-		}
-		return st.Render(label)
-	}
-	play, _ := buttonColumns(w)
-	out = append(out, listRow{entry: buttonsRow, text: strings.Repeat(" ", play) +
-		button(playLabel, !l.shuf) + strings.Repeat(" ", buttonGap) + button(shuffleLabel, l.shuf)})
-	text("")
-	return out
 }
 
 // visibleRows are the rows of the list on screen. A list with a header scrolls
@@ -152,20 +182,24 @@ func (m model) visibleRows(l libraryView, focused bool, w, height int) []listRow
 	at := max(0, slices.IndexFunc(rows, func(r listRow) bool {
 		return r.entry == l.cursorAt() || (l.cursorAt() < 0 && r.entry == buttonsRow)
 	}))
-	start := max(0, min(at-max(0, height-3), len(rows)-height))
+	above := max(0, height-3)
+	if !l.hasCover() { // a long list keeps the cursor mid-screen, as others do
+		above = height / 2
+	}
+	start := max(0, min(at-above, len(rows)-height))
 	return rows[start:min(len(rows), start+height)]
 }
 
 // clickList chooses what is at column x of a visible row, and says whether
 // there was anything there.
-func (l *libraryView) clickList(row listRow, x, w int) bool {
+func (l *libraryView) clickList(row listRow, x, w int, shuffling bool) bool {
 	switch {
 	case row.entry == buttonsRow:
 		play, shuffle := buttonColumns(w)
 		switch {
 		case x >= play && x < play+width(playLabel):
 			l.shuf = false
-		case x >= shuffle && x < shuffle+width(shuffleLabel):
+		case x >= shuffle && x < shuffle+width(shuffleLabel(shuffling)):
 			l.shuf = true
 		default:
 			return false
@@ -181,25 +215,19 @@ func (l *libraryView) clickList(row listRow, x, w int) bool {
 	return true
 }
 
-// playOpen plays what is open, from the chosen song or as the chosen button says.
+// playOpen plays the list, from the chosen song or as the chosen button says.
 func (m model) playOpen(l libraryView) (tea.Model, tea.Cmd) {
 	list := l.entries()
 	if len(list) == 0 {
 		return m, nil
 	}
-	i := l.cursorAt()
-	if !l.hasButtons() { // an artist's songs
-		return m.playLibrary(list, i, l.opened.Title)
+	source, i := l.whole().Title, l.cursorAt()
+	if i >= 0 { // a chosen song leaves shuffle as it is
+		return m.playLibrary(list, i, source)
 	}
-	// Play and a chosen song go in order, Shuffle does not.
-	shuffle, title := false, l.opened.Title
-	if i < 0 {
-		shuffle, i = l.shuf, 0
-		if shuffle {
-			i = rand.IntN(len(list))
-		}
-	} else {
-		title = list[i].Title
+	shuffle, i := l.shuf, 0
+	if shuffle {
+		i = rand.IntN(len(list))
 	}
-	return m.playSongs(list, i, title, l.opened.Title, &shuffle)
+	return m.playSongs(list, i, source, source, &shuffle)
 }

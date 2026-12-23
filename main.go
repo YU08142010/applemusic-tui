@@ -201,6 +201,7 @@ type model struct {
 	quitOpen bool // the "Quit amtui?" dialog
 	quitSel  int
 
+	goMenu  *goMenu        // Go to Album / Go to Artist
 	confirm *clearQuestion // "Clear Playing Next?", while it is asked
 	source  string         // what the queue was made from, "" if not known
 
@@ -310,7 +311,7 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.mpris, m.eng = nil, nil
 	m.badPolls = 0
 	m.st = engine.State{}
-	m.confirm, m.source = nil, "" // the queue goes with the browser
+	m.confirm, m.goMenu, m.source = nil, nil, "" // the queue goes with the browser
 	m.phase, m.status = phaseBoot, status
 	return m, m.reconnectCmd(eng)
 }
@@ -765,6 +766,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id == m.lib.opened.ID {
 			return m, m.lib.coverCmd()
 		}
+	case songLinksMsg:
+		return m.gotSongLinks(msg)
 	case listArtMsg:
 		m.lib.gotCover(msg)
 		m.page.gotCover(msg)
@@ -797,6 +800,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm != nil {
 			return m.updateConfirm(msg)
 		}
+		if m.goMenu != nil {
+			return m.updateGoMenu(msg)
+		}
 		if m.quitOpen {
 			return m.updateQuit(msg)
 		}
@@ -827,6 +833,9 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.confirm != nil {
 		return m.updateConfirm(msg)
+	}
+	if m.goMenu != nil {
+		return m.updateGoMenu(msg)
 	}
 	if m.audioInitializing() {
 		key := msg.String()
@@ -895,14 +904,18 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n":
 		return m.skip(1, eng.Next)
 	case "p":
+		if m.st.Pos > engine.RestartAfter {
+			return m.seek(0)
+		}
 		return m.skip(-1, eng.Prev)
 	case "s":
+		m.st.Shuffle = !m.st.Shuffle
 		return m, doCmd(eng.ToggleShuffle)
 	case "r":
 		return m, doCmd(eng.CycleRepeat)
 	case "?":
 		m.helpOpen = true
-	case "a":
+	case "u":
 		m.acctOpen, m.acctLoading = true, true
 		return m, accountCmd(eng)
 	case "v":
@@ -911,10 +924,14 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.note, m.noteAt = "visualizer · "+vizModeName(m.vizMode), m.t
 	case "Q":
 		m.eqOpen = true
-	case "A":
+	case "A", "a":
 		if m.focus == focusQueue {
-			return m.playNextChosen()
+			return m.addChosen(msg.String() == "a")
 		}
+	case "x":
+		return m.removeChosen()
+	case "g":
+		return m.openGoMenu()
 	case "R": // reload the web player when it wedges
 		m.note, m.noteAt = "reloading engine…", m.t
 		m.lyFor = ""
@@ -992,7 +1009,7 @@ func (m *model) chooseButton(shuffle bool) {
 	} else if !m.lib.open {
 		return
 	}
-	if l.hasButtons() && l.cursorAt() < 0 {
+	if l.hasButtons() && l.level != levelMenu && l.cursorAt() < 0 {
 		l.shuf = shuffle
 	}
 }
@@ -1103,10 +1120,13 @@ func (m model) queueLines() []queueLine {
 		switch {
 		case i == pos:
 			out = append(out, queueLine{-1, "NOW PLAYING"})
-		case i > pos && (i == pos+1 || t.Next != q[i-1].Next):
+		case i > pos && (i == pos+1 || t.Next != q[i-1].Next || t.Last != q[i-1].Last):
 			head := rest
-			if t.Next {
+			switch {
+			case t.Next:
 				head = "PLAYING NEXT"
+			case t.Last:
+				head = "ADDED LAST"
 			}
 			out = append(out, queueLine{-1, head})
 		}
@@ -1534,6 +1554,11 @@ func (m model) View() string {
 	if m.quitOpen && !m.tooSmall() {
 		x, y := m.quitOrigin()
 		v = overlayBlock(v, m.quitDialog(), x, y)
+	}
+	if m.goMenu != nil && !m.tooSmall() {
+		box := m.goMenuBox()
+		x, y := dialogOrigin(m.w, m.h, box)
+		v = overlayBlock(v, box, x, y)
 	}
 	if m.confirm != nil && !m.tooSmall() {
 		box := m.confirmDialog()

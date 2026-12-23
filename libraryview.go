@@ -186,12 +186,20 @@ func (l *libraryView) move(step int) {
 	switch l.level {
 	case levelMenu:
 		if sec := max(0, min(l.sec+step, secCount-1)); sec != l.sec {
-			l.sec, l.sel = sec, 0
+			l.showSection(sec)
 		}
 	case levelList:
-		l.sel = max(0, min(l.cursorAt()+step, len(l.entries())-1))
+		l.sel = max(l.top(), min(l.cursorAt()+step, len(l.entries())-1))
 	default:
 		l.inSel = max(l.top(), min(l.cursorAt()+step, len(l.entries())-1))
+	}
+}
+
+// showSection puts a section on the right, its cursor at the top.
+func (l *libraryView) showSection(sec int) {
+	l.sec, l.sel = sec, 0
+	if sec == secSongs {
+		l.sel = -1
 	}
 }
 
@@ -232,7 +240,7 @@ func (m *model) libraryList(msg libraryListMsg) {
 		return
 	}
 	var id string
-	if msg.sec == l.sec && l.sel < len(l.lists[msg.sec]) {
+	if msg.sec == l.sec && l.sel >= 0 && l.sel < len(l.lists[msg.sec]) {
 		id = l.lists[msg.sec][l.sel].ID
 	}
 	l.lists[msg.sec] = sortEntries(msg.sec, msg.items)
@@ -281,21 +289,20 @@ func (m model) libraryEnter() (tea.Model, tea.Cmd) {
 	if len(list) == 0 {
 		return m, nil
 	}
-	if l.level == levelOpen {
+	i := l.cursorAt()
+	if l.level == levelOpen || i < 0 {
 		return m.playOpen(*l)
 	}
-	i := l.cursorAt()
 	switch e := list[i]; e.Kind {
 	case "song":
 		return m.playLibrary(list, i, "Songs")
 	default:
 		l.level, l.opened, l.inSel = levelOpen, e, 0
 		l.tracks, l.err, l.busy = nil, "", e.Kind != "artist"
-		l.cover, l.shuf = nil, false
+		l.cover, l.shuf, l.inSel = nil, false, -1
 		if e.Kind == "artist" {
 			return m, nil
 		}
-		l.inSel = -1
 		eng := m.eng
 		return m, func() tea.Msg {
 			items, err := eng.LibraryTracks(e.Kind, e.ID)
@@ -347,6 +354,9 @@ func (m model) playSongs(list []libEntry, i int, loading, source string, shuffle
 		m.loading, m.loadSnap, m.loadStart = loading, snap(m.st), m.t
 		m.loadHideQueue = true // the whole queue is being replaced
 		m.source = source
+		if shuffle != nil {
+			m.st.Shuffle = *shuffle
+		}
 		m.beginAudioInitialization()
 		return m, doCmd(func() error {
 			if shuffle != nil {
@@ -522,14 +532,14 @@ func (m model) libraryMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 		switch {
 		case onMenu && row >= 0 && row < secCount:
 			if l.sec != row {
-				l.sec, l.sel = row, 0
+				l.showSection(row)
 			}
 			l.level, m.focus = levelMenu, focusQueue
 		case !onMenu && row == -1 && l.level == levelOpen: // the title
 			l.back()
 		case !onMenu && row >= 0 && row < lay.queueRows():
 			window := m.visibleRows(*l, false, lay.vw, lay.queueRows())
-			if row >= len(window) || !l.clickList(window[row], msg.X-lay.leftW-1, lay.vw) {
+			if row >= len(window) || !l.clickList(window[row], msg.X-lay.leftW-1, lay.vw, m.st.Shuffle) {
 				return m, nil
 			}
 			if l.level == levelMenu {

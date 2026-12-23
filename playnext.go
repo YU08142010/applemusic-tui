@@ -1,10 +1,11 @@
 package main
 
-// Playing next: songs put right after the current one, and the question asked
-// before something else replaces the queue they are waiting in.
+// Adding to the queue, next or last, taking songs out of it, and the question
+// asked before something else replaces a queue holding what the user added.
 
 import (
 	"errors"
+	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -24,10 +25,10 @@ type clearQuestion struct {
 	sel int
 }
 
-// playingNext is whether songs chosen to play next are still to come.
+// playingNext is whether songs the user added are still to come.
 func (m model) playingNext() bool {
 	for i := max(0, m.st.QueuePos+1); i < len(m.st.Queue); i++ {
-		if m.st.Queue[i].Next {
+		if m.st.Queue[i].Next || m.st.Queue[i].Last {
 			return true
 		}
 	}
@@ -75,15 +76,18 @@ func (m model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// playNext puts a song, or all of an album or playlist, after the current song.
-// songs are the ids if the list is at hand, else fetch reads it. With nothing
-// queued there is nothing to come after, so it just plays.
-func (m model) playNext(t engine.Track, songs []string, fetch func(kind, id string) ([]engine.LibraryItem, error)) (model, tea.Cmd) {
+// addToQueue puts a song, or all of an album or playlist, after the current song
+// or at the end. songs are the ids if the list is at hand, else fetch reads it.
+// With nothing queued there is nothing to come after, so it just plays.
+func (m model) addToQueue(last bool, t engine.Track, songs []string, fetch func(kind, id string) ([]engine.LibraryItem, error)) (model, tea.Cmd) {
 	if t.Kind == "song" && songs == nil {
 		songs = []string{t.ID}
 	}
 	eng, empty := m.eng, len(m.st.Queue) == 0
 	m.note, m.noteAt = "playing next: "+t.Title, m.t
+	if last {
+		m.note = "added to queue: " + t.Title
+	}
 	return m, doCmd(func() error {
 		ids := songs
 		if ids == nil {
@@ -100,13 +104,15 @@ func (m model) playNext(t engine.Track, songs []string, fetch func(kind, id stri
 			return errors.New(t.Title + " has no songs")
 		case empty:
 			return eng.PlaySongs(ids, 0)
+		case last:
+			return eng.QueueSongsLast(ids)
 		}
 		return eng.QueueSongsNext(ids)
 	})
 }
 
-// playNextChosen is A on whatever the panel keys are on.
-func (m model) playNextChosen() (model, tea.Cmd) {
+// addChosen is a or A on whatever the panel keys are on.
+func (m model) addChosen(last bool) (model, tea.Cmd) {
 	var l libraryView
 	var fetch func(kind, id string) ([]engine.LibraryItem, error)
 	switch {
@@ -117,7 +123,7 @@ func (m model) playNextChosen() (model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		return m.playNext(t, nil, m.eng.CatalogTracks)
+		return m.addToQueue(last, t, nil, m.eng.CatalogTracks)
 	case m.lib.open && m.lib.level != levelMenu:
 		l, fetch = m.lib, m.eng.LibraryTracks
 	default:
@@ -129,10 +135,23 @@ func (m model) playNextChosen() (model, tea.Cmd) {
 	}
 	i := l.cursorAt()
 	if i < 0 { // on the buttons: the whole of what is open
-		return m.playNext(l.opened.Track, songIDs(list), nil)
+		return m.addToQueue(last, l.whole(), songIDs(list), nil)
 	}
 	if list[i].Kind == "artist" {
 		return m, nil
 	}
-	return m.playNext(list[i].Track, nil, fetch)
+	return m.addToQueue(last, list[i].Track, nil, fetch)
+}
+
+// removeChosen is x on the queue: a song yet to play is taken out.
+func (m model) removeChosen() (model, tea.Cmd) {
+	i, q := m.selIdx, m.st.Queue
+	if m.lib.open || m.pageHasKeys() || m.focus != focusQueue || i <= m.st.QueuePos || i >= len(q) {
+		return m, nil
+	}
+	eng, id := m.eng, q[i].ID
+	m.note, m.noteAt = "removed: "+q[i].Title, m.t
+	m.st.Queue = slices.Delete(slices.Clone(q), i, i+1)
+	m.selIdx = min(i, len(m.st.Queue)-1)
+	return m, doCmd(func() error { return eng.RemoveFromQueue(i, id) })
 }

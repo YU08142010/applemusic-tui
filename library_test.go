@@ -189,7 +189,7 @@ func TestLibraryCursorStaysVisibleInALongList(t *testing.T) {
 		names = append(names, fmt.Sprintf("%c song%02d", 'A'+i/10, i))
 	}
 	m = feed(m, libraryListMsg{sec: secSongs, items: libItems("song", names...)})
-	m, _ = typeKeys(t, m, "down", "down", "down", "enter")
+	m, _ = typeKeys(t, m, "down", "down", "down", "enter", "down") // past the buttons
 	for i := range 80 {
 		if view := m.View(); !strings.Contains(view, names[i]) {
 			t.Fatalf("cursor on %q but it is not on screen:\n%s", names[i], view)
@@ -200,7 +200,7 @@ func TestLibraryCursorStaysVisibleInALongList(t *testing.T) {
 
 func TestLibraryReloadKeepsTheSelectedEntry(t *testing.T) {
 	m := libModel(t, 100, 34)
-	m, _ = typeKeys(t, m, "down", "down", "down", "enter", "down")
+	m, _ = typeKeys(t, m, "down", "down", "down", "enter", "down", "down")
 	m = feed(m, libraryListMsg{sec: secSongs, items: libItems("song", "Aaa", "apple", "Bad Guy")})
 	if got := m.lib.entries()[m.lib.sel].Title; got != "Bad Guy" {
 		t.Errorf("cursor moved to %q", got)

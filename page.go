@@ -132,7 +132,7 @@ func (m model) pageMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd) {
 		case row >= 0 && row < lay.queueRows():
 			if m.page.open {
 				window := m.visibleRows(m.page, false, lay.vw, lay.queueRows())
-				if row >= len(window) || !m.page.clickList(window[row], msg.X-lay.leftW-1, lay.vw) {
+				if row >= len(window) || !m.page.clickList(window[row], msg.X-lay.leftW-1, lay.vw, m.st.Shuffle) {
 					return m, nil
 				}
 			} else {

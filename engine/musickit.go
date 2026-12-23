@@ -20,6 +20,7 @@ const stateJS = `(async () => {
       // Template URL with {w}/{h} placeholders; the Go side picks the size.
       art: (a.artwork && a.artwork.url) || '',
       next: !!(x && x.__amtuiNext),
+      last: !!(x && x.__amtuiLast),
     };
   };
   const q = mk.queue;
@@ -85,7 +86,7 @@ const stateJS = `(async () => {
     pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0,
     dur: leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
     volume: Math.round((mk.volume || 0) * 100),
-    shuffle: (mk.shuffleMode || 0) === 1,
+    shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld,
     repeat: mk.repeatMode || 0,
     now: now ? fmt(now) : null,
     queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
@@ -193,6 +194,13 @@ const playPauseJS = `(() => {
       };
       // startPlaying may already be completing the cold start.
       if (started()) return;
+      // With nothing loaded, as after the queue has run out, there is nothing
+      // to resume: start the queue from the top.
+      if (!mk.nowPlayingItem && mk.queue && mk.queue.items.length) {
+        trap('resume')(mk.changeToMediaAtIndex(0));
+        await waitFor(started, 10000, 'resume');
+        return;
+      }
       if (cp && cp.play) trap('resume')(cp.play(true));
       else if (mip && mip.play) trap('resume')(mip.play());
       else trap('resume')(mk.play());
@@ -434,10 +442,43 @@ const eqJS = `(() => {
   }
 })()`
 
+// shuffleJS turns shuffle on or off, counting one that is held back as on. Only
+// the rest of the queue is to be mixed: songs chosen to play next are put back
+// behind the playing one, in their order.
 const shuffleJS = `(() => {
   const mk = MusicKit.getInstance();
-  mk.shuffleMode = mk.shuffleMode === 1 ? 0 : 1;
+  const on = mk.shuffleMode === 1 || !!window.__amtuiShuffleHeld;
+  window.__amtuiShuffleHeld = 0;
+  const q = mk.queue;
+  const list = () => (q && q._queueItems) || [];
+  const waiting = q && q.spliceQueueItems
+    ? list().slice(q.position + 1).map((w) => w.item).filter((i) => i.__amtuiNext) : [];
+  const later = q && q.spliceQueueItems
+    ? list().slice(q.position + 1).map((w) => w.item).filter((i) => i.__amtuiLast) : [];
+  const playing = list()[q ? q.position : -1];
+  const current = playing && playing.item;
+  mk.shuffleMode = on ? 0 : 1;
+  if (!waiting.length && !later.length) return true;
+  const take = (items) => items.flatMap((item) => {
+    const i = list().findIndex((w) => w.item === item);
+    return i >= 0 ? q.spliceQueueItems(i, 1, [], false) : [];
+  });
+  const moved = take(waiting), end = take(later);
+  q.spliceQueueItems(list().length, 0, end);
+  const at = list().findIndex((w) => w.item === current);
+  q.spliceQueueItems(at + 1, 0, moved);
+  if (at >= 0 && q.position !== at) q.position = at;
   return true;
+})()`
+
+// prevTmpl takes what restarts the song and what goes to the one before it. A
+// song more than a few seconds in starts again instead.
+const prevTmpl = `(() => {
+  const mk = MusicKit.getInstance();
+  const jumping = window.__amtuiJumpRunning &&
+    (window.__amtuiJumpQueue | 0) === (window.__amtuiPlayGeneration | 0);
+  const at = jumping ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : mk.currentPlaybackTime || 0;
+  return at > %d ? %s : %s;
 })()`
 
 const repeatJS = `(() => {
@@ -475,7 +516,9 @@ const jumpToJS = `  window.__amtuiJumpTarget = i;
         if (!queue || target < 0 || target >= queue.items.length) {
           throw new Error('jump target left the queue');
         }
-        if ((queue.position | 0) !== target) {
+        // A finished queue stays on its last place with nothing loaded, so
+        // choosing that place still has to load it.
+        if ((queue.position | 0) !== target || mk.playbackState === 10) {
           let failed = false;
           const pending = mk.changeToMediaAtIndex(target);
           if (pending && pending.catch) {
@@ -630,31 +673,61 @@ const playItemJS = `(() => {
   return true;
 })()`
 
-// queueJS takes playNext or playLater, then the kind and id of what to add.
-const queueJS = `(() => {
-  ` + trapJS + `
-  trap('%[1]s')(MusicKit.getInstance().%[1]s({ %[2]s: %[3]s }));
-  return true;
-})()`
-
-// queueNextJS adds songs after the current one and marks the queue items that
-// appear, so that what the user chose to hear next can be told from the rest. A
-// queue replaced in the meantime has nothing of theirs in it.
-const queueNextJS = `(() => {
+// queueAddJS takes playNext or playLater, the songs, and the mark to put on the
+// queue items that appear, so that what the user added can be told from the
+// rest. A queue replaced in the meantime has nothing of theirs in it.
+const queueAddJS = `(() => {
   ` + trapJS + `
   const mk = MusicKit.getInstance();
   const before = new Set((mk.queue && mk.queue.items) || []);
   const generation = window.__amtuiPlayGeneration | 0, deadline = Date.now() + 15000;
-  trap('playNext')(mk.playNext({ songs: %s }));
+  trap('%[1]s')(mk.%[1]s({ songs: %[2]s }));
   const mark = () => {
     if ((window.__amtuiPlayGeneration | 0) !== generation) return;
     const fresh = ((mk.queue && mk.queue.items) || []).filter((x) => !before.has(x));
-    fresh.forEach((x) => { x.__amtuiNext = true; });
+    fresh.forEach((x) => { x.%[3]s = true; });
     if (!fresh.length && Date.now() < deadline) setTimeout(mark, 100);
   };
   mark();
   return true;
 })()`
+
+// removeJS takes a place in the queue and the id expected there. Only what is
+// still to come can be taken out.
+const removeJS = `(() => {
+  const q = MusicKit.getInstance().queue;
+  const i = %d, item = q && q.items[i];
+  if (item && String(item.id) === %s && i > q.position) q.remove(i);
+  return true;
+})()`
+
+// linksJS takes a song id, from the catalog or the library, and reads which
+// album and artist it belongs to.
+const linksJS = `(async (id) => {
+  const mk = MusicKit.getInstance();
+  const first = async (path, params) => {
+    const r = await mk.api.music(path, params);
+    return r && r.data && r.data.data && r.data.data[0];
+  };
+  const related = (x, name) => ((x && x.relationships && x.relationships[name] && x.relationships[name].data) || [])[0];
+  try {
+    if (/^i\./.test(id)) {
+      const own = related(await first('/v1/me/library/songs/' + id, { include: 'catalog' }), 'catalog');
+      if (!own) return JSON.stringify({ err: 'this song is not on Apple Music' });
+      id = own.id;
+    }
+    const song = await first('/v1/catalog/' + mk.storefrontId + '/songs/' + id, { include: 'albums,artists' });
+    const album = related(song, 'albums'), artist = related(song, 'artists');
+    const a = (album && album.attributes) || {};
+    return JSON.stringify({
+      artist: artist ? String(artist.id) : '',
+      album: album ? { id: String(album.id), kind: 'album', title: a.name || '', artist: a.artistName || '',
+        art: (a.artwork && a.artwork.url) || '' } : null,
+    });
+  } catch (e) {
+    return JSON.stringify({ err: (e && e.message) || String(e) });
+  }
+})(%s)`
 
 // setShuffleJS also drops a hold that would turn shuffle back on.
 const setShuffleJS = `(() => {

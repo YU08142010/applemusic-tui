@@ -77,6 +77,12 @@ func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.goMenu != nil {
+		if msg.Button != tea.MouseButtonLeft || msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		return m.clickGoMenu(msg.X, msg.Y)
+	}
 	if m.quitOpen {
 		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
 			return m.clickQuit(msg.X, msg.Y)
