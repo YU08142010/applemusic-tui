@@ -25,6 +25,7 @@ const vocalPageJS = `(() => {
         this.on = false;
         this.held = false;
         this.tail = 0; // samples left to play of a song that ran out
+        this.seq = 0; // which running out the page last told of
         this.amount = 0;
         this.want = 0;
         this.mix = 0; // 0 the live sound, 1 the delayed one
@@ -51,7 +52,12 @@ const vocalPageJS = `(() => {
           }
           if (m.volume !== undefined) this.volume = m.volume;
           if (m.held !== undefined) { this.held = m.held; this.tail = 0; }
-          if (m.ended) { this.held = false; this.tail = DELAY; }
+          if (m.ended) {
+            this.held = false;
+            this.tail = DELAY;
+            this.seq = m.seq;
+            this.old = this.mix > 0 ? Math.min(this.n, DELAY) : 0;
+          }
           if (m.flush) this.reset();
           this.report();
         };
@@ -65,6 +71,7 @@ const vocalPageJS = `(() => {
         this.send = [new Float32Array(SEND), new Float32Array(SEND)];
         this.missed = 0;
         this.counted = 0;
+        this.old = 0; // samples yet to be heard of a song that ran out
         if (this.worker) this.worker.postMessage({ reset: true, gen: this.gen });
       }
 
@@ -87,6 +94,7 @@ const vocalPageJS = `(() => {
         this.port.postMessage({
           behind: this.on && this.mix > 0 ? Math.min(this.n, DELAY) / sampleRate : 0,
           missed: this.total | 0,
+          old: this.old / sampleRate, held: this.held, seq: this.seq,
         });
       }
 
@@ -135,6 +143,7 @@ const vocalPageJS = `(() => {
           }
           this.counted += length;
           if (this.counted > 10 * sampleRate) { this.counted = 0; this.missed = 0; }
+          if (this.old > 0 && (this.old -= length) <= 0) { this.old = 0; this.report(); }
           // the end has been heard and nothing followed: the model can rest
           if (this.tail > 0 && (this.tail -= length) <= 0) {
             this.reset();
@@ -299,6 +308,18 @@ const vocalPageJS = `(() => {
   const V = window.__amtuiVocal = {
     files: {}, loaded: false, error: '', took: 0,
     wait: 20000, // ms the Worker has to load the model
+    tail: null, // of a song that ran out, what is yet to be heard
+
+    heard() {
+      const t = V.tail;
+      if (!t) return null;
+      // a graph no longer heard from holds nothing back
+      if (!t.held && Date.now() - t.at > 2000) return (V.tail = null);
+      return { left: t.left, held: t.held };
+    },
+
+    // Something was chosen: it shows at once.
+    choose() { V.tail = null; },
 
     // Starts the Worker on the handed files; "" when the model is ready.
     prepare() {
@@ -335,7 +356,8 @@ const vocalPageJS = `(() => {
     // connected to. Nothing changes until it is first switched on. element is
     // what plays source, if anything does.
     graph(ctx, source, out, element) {
-      let node = null, linked = null, attaching = null, ended = false;
+      let node = null, linked = null, attaching = null, ended = false, tail = null, seq = 0;
+      const forget = () => { if (V.tail === tail) V.tail = null; tail = null; };
       // the node and the Worker talk over a channel of their own
       const link = () => {
         const channel = new MessageChannel();
@@ -344,7 +366,7 @@ const vocalPageJS = `(() => {
         node.port.postMessage({ worker: channel.port2 }, [channel.port2]);
       };
       const post = (m) => { if (node) node.port.postMessage(m); };
-      const flush = () => { vocal.behind = 0; post({ flush: true }); };
+      const flush = () => { vocal.behind = 0; forget(); post({ flush: true }); };
       const volume = () => post({ volume: element.muted ? 1 : element.volume });
       const attach = async () => {
         if (!modules.has(ctx)) modules.set(ctx, ctx.audioWorklet.addModule(blob(['(', worklet.toString(), ')()'])));
@@ -354,7 +376,11 @@ const vocalPageJS = `(() => {
           channelCount: 2, channelCountMode: 'explicit',
         });
         made.port.onmessage = (e) => {
-          if (e.data.fail) { vocal.err = e.data.fail; vocal.behind = 0; return; }
+          if (e.data.fail) { vocal.err = e.data.fail; vocal.behind = 0; forget(); return; }
+          if (tail && V.tail === tail && e.data.seq === tail.seq) {
+            Object.assign(tail, { left: e.data.old, held: e.data.held, at: Date.now() });
+            if (!(tail.left > 0)) forget();
+          }
           vocal.behind = e.data.behind;
           vocal.missed = e.data.missed;
         };
@@ -371,7 +397,13 @@ const vocalPageJS = `(() => {
         const other = () => { if (!ended) { flush(); post({ held: !!element.paused }); } };
         on('emptied', other);
         on('loadstart', other);
-        on('ended', () => { ended = true; post({ ended: true }); });
+        on('ended', () => {
+          ended = true;
+          seq++;
+          // said here at once: the player may be on the next song by the next poll
+          if (vocal.behind > 0) tail = V.tail = { left: vocal.behind, held: false, at: Date.now(), seq };
+          post({ ended: true, seq });
+        });
         on('pause', () => { if (!element.ended) post({ held: true }); });
         on('play', () => { ended = false; post({ held: false }); });
         on('playing', () => { ended = false; post({ held: false }); });
@@ -398,6 +430,7 @@ const vocalPageJS = `(() => {
             }
           } else {
             vocal.behind = 0;
+            forget();
           }
           post({ amount: vocal.amount }); // what was asked for last
           return '';

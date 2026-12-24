@@ -251,6 +251,9 @@ const swapJS = `(async (fromID, toID) => {
     if (stale()) throw new Error('something else was chosen');
     to.__amtuiNext = from.__amtuiNext;
     to.__amtuiLast = from.__amtuiLast;
+    // What is put in says which song it stands for, wherever the queue has it
+    // later. On the way back, what is put in is that song.
+    if (from.__amtuiStands !== toID) to.__amtuiStands = fromID;
   };
   // What a load that was given up on still brings is taken out again.
   const dropLate = (tries) => {

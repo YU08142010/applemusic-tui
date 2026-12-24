@@ -23,6 +23,7 @@ const stateJS = `(async () => {
       kind: isVideo(x) ? 'video' : '',
       next: !!(x && x.__amtuiNext),
       last: !!(x && x.__amtuiLast),
+      stands: (x && x.__amtuiStands) || '',
     };
   };
   const q = mk.queue;
@@ -137,6 +138,7 @@ const stateJS = `(async () => {
       return g && g.vocal ? g.vocal.amount : 0;
     })(),
     vocalErr: cut ? cut.err : '',
+    tail: window.__amtuiVocal && window.__amtuiVocal.heard ? window.__amtuiVocal.heard() : null,
     // the voice cut lets the sound out late, so what is heard is behind
     pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget
       : Math.max(0, (fine ? exact : coarse) - (cut && !resting && !isVideo(mk.nowPlayingItem) ? cut.behind : 0)),
@@ -555,6 +557,7 @@ const jumpHeadJS = `(() => {
   ` + trapJS + playerWaitJS + mediaJS + `
   // a swap under way is given up first, so that the queue is as it is shown
   if (window.__amtuiSwapCancel) window.__amtuiSwapCancel();
+  if (window.__amtuiVocal) window.__amtuiVocal.choose();
   const mk = MusicKit.getInstance();
   const q = mk.queue;
 `
@@ -642,6 +645,7 @@ const skipJS = jumpHeadJS + `  const step = %d;
 ` + jumpToJS
 
 const playItemJS = `(() => {
+  if (window.__amtuiVocal) window.__amtuiVocal.choose();
   const mk = MusicKit.getInstance();
   ` + mediaJS + `
   const generation = window.__amtuiPlayGeneration =

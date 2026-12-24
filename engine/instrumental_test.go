@@ -316,3 +316,40 @@ func TestASkipDuringASwapGoesToTheNextSong(t *testing.T) {
 		})
 	}
 }
+
+// The entry put in is marked with the song it stands for, so that it is told
+// from others of its id wherever the queue has it.
+func TestASwappedInEntryCarriesTheSongItStandsFor(t *testing.T) {
+	// x is in the queue as itself too
+	e, _ := swapPage(t, `__mock.queue._queueItems.push({ item: { id: 'x', type: 'songs', attributes: { name: 'x' } } })`)
+	marks := func(want string) {
+		t.Helper()
+		st, err := e.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, q := range st.Queue {
+			got = append(got, q.ID+"="+q.Stands)
+		}
+		if s := st.Now.ID + "=" + st.Now.Stands + " | " + strings.Join(got, " "); s != want {
+			t.Errorf("state %q, want %q", s, want)
+		}
+	}
+	swap := func(from, to string) {
+		t.Helper()
+		if err := e.SwapSong(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	swap("b", "x")
+	marks("x=b | a= x=b c= x=")
+	// moved to the end, it takes the mark along
+	eval(t, e.ctx, `(() => { const q = __mock.queue; q.spliceQueueItems(3, 0, q.spliceQueueItems(1, 1, []));
+	  q.position = 3; })()`, nil)
+	marks("x=b | a= c= x= x=b")
+	swap("x", "b")
+	marks("b= | a= c= x= b=")
+	swap("b", "x")
+	marks("x=b | a= c= x= x=b")
+}

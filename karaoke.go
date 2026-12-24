@@ -91,64 +91,12 @@ func fetchVocalFiles(ctx context.Context) (separator.Files, error) {
 	return s.Fetch(ctx)
 }
 
-// stand is an instrumental in the player's queue standing for a song.
+// stand is an instrumental put into the player's queue for a song. Which
+// entry it is, the player says (engine.Track.Stands): the queue may hold the
+// instrumental as itself too.
 type stand struct {
 	song engine.Track
 	ly   lyrics.Lyrics
-	seen bool // the player has had it in its queue
-
-	// The queue may hold the instrumental as itself too, so which of its entries
-	// stand for the song is kept, counting only the entries with its id.
-	at      []int
-	pending int // +1 or -1 while a swap has not shown in the queue
-	n, need int // the entry it adds or takes, and how many there are then
-}
-
-// expect notes the swap asked for on the playing entry, raw[pos].
-func (s *stand) expect(raw []string, pos int, id string, by int) {
-	s.pending, s.n = by, count(raw[:max(0, min(pos, len(raw)))], id)
-	s.need = count(raw, id) + by
-}
-
-// follow keeps at in step with the queue the player now has.
-func (s *stand) follow(raw []string, id string) {
-	n := count(raw, id)
-	switch {
-	case s.pending > 0 && n >= s.need:
-		for i := range s.at {
-			if s.at[i] >= s.n {
-				s.at[i]++
-			}
-		}
-		s.at, s.pending = append(s.at, s.n), 0
-	case s.pending < 0 && n <= s.need:
-		s.at = slices.DeleteFunc(s.at, func(i int) bool { return i == s.n })
-		for i := range s.at {
-			if s.at[i] > s.n {
-				s.at[i]--
-			}
-		}
-		s.pending = 0
-	}
-	// entries taken out of the queue
-	for i := range s.at {
-		s.at[i] = min(s.at[i], n-1)
-	}
-	s.at = slices.DeleteFunc(s.at, func(i int) bool { return i < 0 })
-}
-
-// holds is whether the queue's entry i is one that stands for the song.
-func (s *stand) holds(raw []string, i int) bool {
-	return i >= 0 && i < len(raw) && slices.Contains(s.at, count(raw[:i], raw[i]))
-}
-
-func count(ids []string, id string) (n int) {
-	for _, x := range ids {
-		if x == id {
-			n++
-		}
-	}
-	return n
 }
 
 type karaoke struct {
@@ -166,10 +114,10 @@ type karaoke struct {
 	send     *karSender
 	heard    bool              // the player has cut a voice, so its model is loaded
 	inst     map[string]string // song to its instrumental, "" for none
-	stands   map[string]*stand // by instrumental
-	raw      []string          // the queue as the player has it
+	stands   map[string]*stand // by song
+	raw      []engine.Track    // the queue as the player has it
 	rawNow   string
-	rawPos   int
+	rawFor   string // the song what plays stands for
 	asked    string // a lookup under way
 	busy     bool   // a swap under way
 	swapped  string // replaced, until a poll shows it gone
@@ -205,71 +153,37 @@ func (k *karaoke) shown(st, was engine.State) engine.State {
 		st.Now, st.Queue, st.QueuePos = was.Now, was.Queue, was.QueuePos
 		return st
 	}
-	was0, wasNow := k.raw, k.rawNow
-	k.raw, k.rawNow, k.rawPos = queueIDs(st.Queue), st.Now.ID, st.QueuePos
-	for id, s := range k.stands {
-		s.follow(k.raw, id)
-		// the song itself chosen anew, with its instrumental behind it
-		if s.pending == 0 && k.rawNow == s.song.ID && wasNow != k.rawNow &&
-			count(k.raw, s.song.ID) > count(was0, s.song.ID) {
-			s.at = nil
-		}
-		switch {
-		case id == st.Now.ID || slices.Contains(k.raw, id):
-			s.seen = true
-		case s.seen && !k.busy:
-			delete(k.stands, id) // gone: chosen again, it is itself
-		}
-	}
-	song := func(t engine.Track, stands bool) engine.Track {
-		if !stands {
+	k.raw, k.rawNow, k.rawFor = slices.Clone(st.Queue), st.Now.ID, st.Now.Stands
+	song := func(t engine.Track) engine.Track {
+		s := k.stands[t.Stands]
+		if s == nil {
 			return t
 		}
-		out := k.stands[t.ID].song
+		out := s.song
 		out.Next, out.Last = t.Next, t.Last
 		return out
 	}
-	now := k.stands[st.Now.ID]
-	switch {
-	case now == nil:
-	case st.QueuePos >= 0 && st.QueuePos < len(k.raw) && k.raw[st.QueuePos] == st.Now.ID:
-		st.Now = song(st.Now, now.holds(k.raw, st.QueuePos))
-	default:
-		st.Now = song(st.Now, len(now.at) > 0)
-	}
+	st.Now = song(st.Now)
 	st.Queue = slices.Clone(st.Queue)
 	for i, t := range st.Queue {
-		s := k.stands[t.ID]
-		st.Queue[i] = song(t, s != nil && s.holds(k.raw, i))
+		st.Queue[i] = song(t)
 	}
 	return st
 }
 
 // engineID is what the player holds where the song id is listed at i.
 func (k karaoke) engineID(i int, id string) string {
-	if i >= 0 && i < len(k.raw) {
-		if s := k.stands[k.raw[i]]; s != nil && s.song.ID == id && s.holds(k.raw, i) {
-			return k.raw[i]
-		}
+	if i >= 0 && i < len(k.raw) && k.raw[i].Stands == id && k.stands[id] != nil {
+		return k.raw[i].ID
 	}
 	return id
 }
 
 // standFor is the instrumental's record for a song, nil for none.
-func (k karaoke) standFor(id string) *stand {
-	for _, s := range k.stands {
-		if s.song.ID == id {
-			return s
-		}
-	}
-	return nil
-}
+func (k karaoke) standFor(id string) *stand { return k.stands[id] }
 
 // forgetPlayer is for a new browser, which has none of the old one's state.
 func (k *karaoke) forgetPlayer() {
-	for _, s := range k.stands { // its queue is made of the songs themselves
-		s.at, s.pending, s.seen = nil, 0, false
-	}
 	*k = karaoke{
 		on: k.on, player: k.player, inst: k.inst, stands: k.stands,
 		fetch: k.fetch, files: k.files, fetching: k.fetching,
@@ -341,14 +255,13 @@ func (m model) karaokeStep() (model, tea.Cmd) {
 		k.failed = ""
 	}
 	swapper, _ := p.(instrumentalPlayer)
-	standing := k.rawNow != "" && k.rawNow != now.ID && k.stands[k.rawNow] != nil
+	standing := k.rawFor == now.ID && k.rawNow != now.ID && k.stands[now.ID] != nil
 	want := 0.0
 	amount := float64(rangeSetting(m.cfg, "playback.vocal_cut", 100, 1, 100)) / 100
 	switch {
 	case !k.on:
 		k.effect = ""
 		if standing && swapper != nil && k.stuck != k.rawNow {
-			k.stands[k.rawNow].expect(k.raw, k.rawPos, k.rawNow, -1)
 			return m.karSwap(swapper, k.rawNow, now.ID, true)
 		}
 	case standing:
@@ -378,11 +291,7 @@ func (m model) karaokeStep() (model, tea.Cmd) {
 			if m.lyFor == now.ID && !m.lyBusy {
 				s.ly = m.ly
 			}
-			if old := k.stands[inst]; old != nil {
-				s.at, s.seen = old.at, old.seen
-			}
-			s.expect(k.raw, k.rawPos, inst, 1)
-			k.stands[inst] = s
+			k.stands[now.ID] = s
 			k.effect = karInstrumental
 			return m.karSwap(swapper, now.ID, inst, false)
 		}
@@ -529,16 +438,9 @@ func (m model) karSwapDone(msg karSwappedMsg) (model, tea.Cmd) {
 		m.kar.swapped = msg.from
 		return m, nil // the next poll shows what plays now
 	}
-	// nothing of the swap will show
-	inst := msg.to
-	if msg.back {
-		inst = msg.from
-	}
-	if s := m.kar.stands[inst]; s != nil {
-		s.pending = 0
-		if !msg.back && len(s.at) == 0 {
-			delete(m.kar.stands, inst) // never got there
-		}
+	stands := func(t engine.Track) bool { return t.Stands == msg.from }
+	if !msg.back && !slices.ContainsFunc(m.kar.raw, stands) {
+		delete(m.kar.stands, msg.from) // never got there
 	}
 	switch {
 	case slices.Contains(passing, msg.err.Error()):

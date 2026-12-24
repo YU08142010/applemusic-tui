@@ -97,7 +97,8 @@ func (f *karFake) poll(m model, at int, ids ...string) model {
 	st.Authed, st.Playing = true, true
 	st.Queue = nil
 	for _, id := range ids {
-		tr := engine.Track{ID: id, Title: "Song" + id, Artist: "A", Kind: "song", Duration: 3 * time.Minute}
+		id, stands, _ := strings.Cut(id, "@")
+		tr := engine.Track{Stands: stands, ID: id, Title: "Song" + id, Artist: "A", Kind: "song", Duration: 3 * time.Minute}
 		if strings.HasPrefix(id, "inst") {
 			tr.Title += " (Instrumental)"
 		}
@@ -136,7 +137,7 @@ func TestKaraokeSwapsToTheInstrumentalAndBack(t *testing.T) {
 		t.Fatalf("asked %q", got)
 	}
 	m = f.poll(m, 0, "1", "2") // an answer from before the swap
-	m = f.poll(m, 0, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
 	karWant(t, f, m, "", "instrumental")
 	if m.st.Now.ID != "1" || m.st.Now.Title != "Song1" || m.st.Queue[0].ID != "1" || m.lyFor != "1" {
 		t.Fatalf("not counted as the original: %+v, lyrics for %s", m.st.Now, m.lyFor)
@@ -158,8 +159,8 @@ func TestKaraokeCutsTheVoiceWhereThereIsNoInstrumental(t *testing.T) {
 	if got := f.took(); got != "find 2, cut 0, swap 2 inst2" {
 		t.Fatalf("asked %q", got)
 	}
-	m = f.poll(m, 1, "1", "inst2")
-	m = f.poll(m, 0, "1", "inst2")
+	m = f.poll(m, 1, "1", "inst2@2")
+	m = f.poll(m, 0, "1", "inst2@2")
 	karWant(t, f, m, "cut 1", "vocal cut")
 	m = karKey(t, m)
 	karWant(t, f, m, "cut 0", "")
@@ -170,11 +171,11 @@ func TestKaraokeOffRestoresAnInstrumentalMetLater(t *testing.T) {
 	f.inst["1"] = "inst1"
 	m = f.poll(m, 0, "1", "2")
 	m = karKey(t, m)
-	m = f.poll(m, 0, "inst1", "2")
-	m = f.poll(m, 1, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
+	m = f.poll(m, 1, "inst1@1", "2")
 	m = karKey(t, m)
 	f.took()
-	m = f.poll(m, 0, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
 	karWant(t, f, m, "swap inst1 1", "")
 }
 
@@ -236,8 +237,8 @@ func TestKaraokeQueueEditsNameWhatThePlayerHolds(t *testing.T) {
 	f.inst["1"] = "inst1"
 	m = f.poll(m, 0, "1", "2")
 	m = karKey(t, m)
-	m = f.poll(m, 0, "inst1", "2")
-	m = f.poll(m, 1, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
+	m = f.poll(m, 1, "inst1@1", "2")
 	if got := m.kar.engineID(0, "1"); got != "inst1" {
 		t.Fatalf("the player holds %q", got)
 	}
@@ -252,9 +253,9 @@ func TestKaraokeKeepsTheLyricsAndForgetsWithANewQueue(t *testing.T) {
 	m = f.poll(m, 0, "1", "2")
 	m.ly, m.lyBusy = lyrics.Lyrics{Lines: []lyrics.Line{{At: -1, Text: "words"}}}, false
 	m = karKey(t, m)
-	m = f.poll(m, 0, "inst1", "2")
-	m = f.poll(m, 1, "inst1", "2")
-	m = f.poll(m, 0, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
+	m = f.poll(m, 1, "inst1@1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
 	if len(m.ly.Lines) != 1 || m.ly.Lines[0].Text != "words" {
 		t.Fatalf("the original's lyrics are gone: %+v", m.ly)
 	}
@@ -296,11 +297,11 @@ func TestKaraokeAGivenUpSwapIsNoError(t *testing.T) {
 	if got := f.took(); got != "swap 1 inst1" {
 		t.Fatalf("asked %q", got)
 	}
-	m = f.poll(m, 0, "inst1")
+	m = f.poll(m, 0, "inst1@1")
 	f.swap = errors.New("the player is busy")
 	m.note = ""
 	m = karKey(t, m)
-	m = f.poll(m, 0, "inst1")
+	m = f.poll(m, 0, "inst1@1")
 	if got := f.took(); got != "swap inst1 1, swap inst1 1" || m.note != "" {
 		t.Fatalf("asked %q, note %q", got, m.note)
 	}
@@ -350,12 +351,12 @@ func TestKaraokeDownloadsTheModelOnlyWhenTheVoiceIsToBeCut(t *testing.T) {
 	f.inst["1"] = "inst1"
 	m = f.poll(m, 0, "1", "2")
 	m = karKey(t, m)
-	m = f.poll(m, 0, "inst1", "2")
+	m = f.poll(m, 0, "inst1@1", "2")
 	if fetched != 0 || len(f.models) != 0 {
 		t.Fatalf("fetched %d, models %v for an instrumental", fetched, f.models)
 	}
-	m = f.poll(m, 1, "inst1", "2")
-	m = f.poll(m, 1, "inst1", "2")
+	m = f.poll(m, 1, "inst1@1", "2")
+	m = f.poll(m, 1, "inst1@1", "2")
 	if fetched != 1 || len(f.models) != 1 || f.models[0] != "m j w" {
 		t.Fatalf("fetched %d, models %v", fetched, f.models)
 	}
@@ -457,11 +458,11 @@ func TestKaraokeAnInstrumentalOfTheQueueStaysItself(t *testing.T) {
 	if ids() != "1 inst1" { // the swap has not shown yet
 		t.Fatalf("listed as %q", ids())
 	}
-	m = f.poll(m, 0, "inst1", "inst1")
+	m = f.poll(m, 0, "inst1@1", "inst1")
 	if ids() != "1 inst1" || m.st.Now.ID != "1" || m.kar.engineID(0, "1") != "inst1" {
 		t.Fatalf("listed as %q, playing %q", ids(), m.st.Now.ID)
 	}
-	m = f.poll(m, 1, "inst1", "inst1")
+	m = f.poll(m, 1, "inst1@1", "inst1")
 	if ids() != "1 inst1" || m.st.Now.ID != "inst1" {
 		t.Fatalf("listed as %q, playing %q", ids(), m.st.Now.ID)
 	}
@@ -470,7 +471,7 @@ func TestKaraokeAnInstrumentalOfTheQueueStaysItself(t *testing.T) {
 	if got := f.took(); got != "" {
 		t.Fatalf("asked %q of an instrumental that is itself", got)
 	}
-	m = f.poll(m, 0, "inst1", "inst1")
+	m = f.poll(m, 0, "inst1@1", "inst1")
 	if got := f.took(); got != "swap inst1 1" {
 		t.Fatalf("asked %q for the swapped one", got)
 	}
@@ -478,6 +479,50 @@ func TestKaraokeAnInstrumentalOfTheQueueStaysItself(t *testing.T) {
 	m = f.poll(m, 1, "1", "inst1")
 	if ids() != "1 inst1" || m.st.Now.ID != "inst1" {
 		t.Fatalf("after the way back: %q, playing %q", ids(), m.st.Now.ID)
+	}
+}
+
+// The entry that stands is told by its mark, however the queue is rearranged.
+func TestKaraokeTheStandingEntryIsFollowedThroughTheQueue(t *testing.T) {
+	m, f := karModel(t)
+	f.inst["1"], f.inst["inst1"] = "inst1", "inst1"
+	m = f.poll(m, 0, "1", "inst1", "2")
+	m = karKey(t, m)
+	for _, c := range []struct {
+		at     int
+		queue  []string
+		listed string
+	}{
+		{0, []string{"inst1@1", "inst1", "2"}, "1 inst1 2"},
+		{1, []string{"inst1", "inst1@1", "2"}, "inst1 1 2"}, // moved down
+		{0, []string{"2", "inst1@1", "inst1"}, "2 1 inst1"}, // shuffled
+		{0, []string{"2", "inst1"}, "2 inst1"},              // taken out
+		{0, []string{"inst1", "2", "inst1@1"}, "inst1 2 1"}, // and back
+	} {
+		m = f.poll(m, c.at, c.queue...)
+		if got := strings.Join(queueIDs(m.st.Queue), " "); got != c.listed {
+			t.Fatalf("%v listed as %q, want %q", c.queue, got, c.listed)
+		}
+		for i, tr := range m.st.Queue {
+			held, _, _ := strings.Cut(c.queue[i], "@")
+			if got := m.kar.engineID(i, tr.ID); got != held {
+				t.Fatalf("%v entry %d is held as %q, want %q", c.queue, i, got, held)
+			}
+		}
+	}
+}
+
+// The queue of one song swapped, then the instrumental chosen alone: another
+// entry, which is itself.
+func TestKaraokeAnInstrumentalChosenAloneAfterASwapIsItself(t *testing.T) {
+	m, f := karModel(t)
+	f.inst["1"], f.inst["inst1"] = "inst1", "inst1"
+	m = f.poll(m, 0, "1")
+	m = karKey(t, m)
+	m = f.poll(m, 0, "inst1@1")
+	m = f.poll(m, 0, "inst1")
+	if m.st.Now.ID != "inst1" || m.st.Queue[0].ID != "inst1" {
+		t.Fatalf("listed as %q, playing %q", queueIDs(m.st.Queue), m.st.Now.ID)
 	}
 }
 

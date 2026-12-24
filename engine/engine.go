@@ -30,6 +30,7 @@ type Track struct {
 	Next                     bool   // chosen to be played next, in a queue
 	Last                     bool   // added to the end of a queue by hand
 	Explicit                 bool
+	Stands                   string // the song a swap put this queue entry in for
 }
 
 type State struct {
@@ -82,6 +83,7 @@ type Engine struct {
 	vocalErr   string     // why the voice cannot be cut
 	vocalMu    sync.Mutex // one change of the voice cut at a time; taken before mu
 	vocalBusy  atomic.Bool
+	heard      State // the last one shown that was not held back; see heard.go
 }
 
 // freshSignIn marks the context of a browser that was just signed in.
@@ -563,6 +565,7 @@ type jsTrack struct {
 	Art    string `json:"art"`
 	Next   bool   `json:"next"`
 	Last   bool   `json:"last"`
+	Stands string `json:"stands"`
 	Rating string `json:"rating"` // contentRating: "explicit", "clean" or none
 }
 
@@ -574,6 +577,7 @@ func (t jsTrack) track() Track {
 		Next:     t.Next,
 		Last:     t.Last,
 		Explicit: t.Rating == "explicit",
+		Stands:   t.Stands,
 	}
 }
 
@@ -598,6 +602,7 @@ func (e *Engine) State() (State, error) {
 		EQ           bool      `json:"eq"`
 		Vocal        *float64  `json:"vocal"`
 		VocalErr     string    `json:"vocalErr"`
+		Tail         *jsTail   `json:"tail"`
 		Pos          float64   `json:"pos"`
 		Dur          float64   `json:"dur"`
 		Volume       int       `json:"volume"`
@@ -640,7 +645,7 @@ func (e *Engine) State() (State, error) {
 	if raw.Now != nil {
 		st.Now = raw.Now.track()
 	}
-	return st, nil
+	return e.stillHeard(st, raw.Tail), nil
 }
 
 // PlayPause pauses via MusicKit's player (PlayActivity must see pause),
