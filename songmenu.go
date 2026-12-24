@@ -426,6 +426,8 @@ func (m model) updateMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case key == "enter":
 			return m.createPlaylist()
+		case key == "ctrl+u":
+			p.name = ""
 		case key == "backspace":
 			if r := []rune(p.name); len(r) > 0 {
 				p.name = string(r[:len(r)-1])

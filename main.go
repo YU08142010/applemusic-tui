@@ -1845,6 +1845,8 @@ func (m model) lyricsText(w, rows int) string {
 	switch {
 	case m.lyBusy:
 		return middleRow(faint.Render(" "+m.spinner()+" looking up lyrics…"), w, rows)
+	case len(m.ly.Lines) == 0 && m.st.Now.ID == "":
+		return middleRow("", w, rows)
 	case len(m.ly.Lines) == 0:
 		return middleRow(faint.Render(" no lyrics for this track"), w, rows)
 	}

@@ -6,7 +6,7 @@
 
 > **amtui is Linux only.**
 
-![amtui playing an album, choosing an equalizer preset](docs/images/demo.gif)
+![amtui playing an album, turning karaoke on and switching layouts](docs/images/demo.gif)
 
 ![An artist page in amtui](docs/images/artist.png)
 
@@ -299,6 +299,7 @@ is empty it lists what you chose before (kept in `~/.config/amtui/history`).
 | --- | --- |
 | typing | Edit the query; the results follow as you pause |
 | `Enter` | In input: move to the results · In list: play the song, or open the album, playlist or artist on the right |
+| `Ctrl+U` | Clear what is typed, here, in the list filter, the command palette and a new playlist's name |
 | `↓` `↑` / `j` `k` | Move through results (`↓` from the input dives into the list) |
 | `a` / `A` | Add to the end of the queue / play next |
 | `m` | Menu for the chosen result |

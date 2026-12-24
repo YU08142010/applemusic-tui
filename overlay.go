@@ -63,6 +63,8 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.sQuery += "/"
 		}
 		m.sInput = true
+	case "ctrl+u":
+		m.sInput, m.sSel, m.sQuery = true, 0, ""
 	case "backspace":
 		m.sInput, m.sSel = true, 0
 		if len(m.sQuery) > 0 {

@@ -9,7 +9,7 @@ const stateJS = `(async () => {
   const mk = MusicKit.getInstance();
   const err = window.__amtuiErr || '';
   window.__amtuiErr = '';
-  ` + mediaJS + videoBoxJS + `
+  ` + mediaJS + videoBoxJS + flavorJS + `
   const fmt = (x) => {
     const a = (x && x.attributes) || {};
     return {
@@ -153,7 +153,7 @@ const stateJS = `(async () => {
     queue: items.map(fmt),
     station: !!window.__amtuiStation,
     // of the asset MusicKit chose for what is loaded
-    flavor: (!leaving && mk.nowPlayingItem && !isVideo(mk.nowPlayingItem) && mk.nowPlayingItem.flavor) || '',
+    flavor: !leaving && mk.nowPlayingItem && !isVideo(mk.nowPlayingItem) ? flavorOf(mk.nowPlayingItem) : '',
   };
   if (resting) {
     Object.assign(state, {

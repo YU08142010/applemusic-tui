@@ -611,6 +611,8 @@ func (m model) updatePalette(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		p.sel = max(0, p.sel-1)
 	case tea.KeyDown:
 		p.sel = max(0, min(p.sel+1, len(m.paletteMatches())-1))
+	case tea.KeyCtrlU:
+		p.query, p.sel = "", 0
 	case tea.KeyBackspace:
 		if r := []rune(p.query); len(r) > 0 {
 			p.query, p.sel = string(r[:len(r)-1]), 0

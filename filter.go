@@ -115,6 +115,9 @@ func (m model) updateFilter(msg tea.KeyMsg) (model, bool) {
 		} else {
 			l.move(1)
 		}
+	case key == "ctrl+u":
+		l.setQuery("")
+		l.typing = true
 	case key == "backspace":
 		if r := []rune(l.query()); len(r) > 0 {
 			l.setQuery(string(r[:len(r)-1]))
