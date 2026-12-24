@@ -36,6 +36,7 @@ func transportHints(focus int) string {
 // panelHints are the panels whose keys are not those of a list.
 var panelHints = map[string]string{
 	"equalizer":    "←→ band · ↑↓ level · P presets · tab next · ? keys ",
+	"artist":       "↑↓ scroll · tab next · ? keys ",
 	"credits":      "↑↓ scroll · tab next · ? keys ",
 	"editorial":    "↑↓ scroll · tab next · ? keys ",
 	"shuffle_pick": "↑↓ another · ↵ play · m menu · tab next · ? keys ",

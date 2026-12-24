@@ -48,7 +48,7 @@ func themeNameAt(cfg map[string]string, now time.Time) string {
 	if isDay {
 		key = "theme.day"
 	}
-	if chosen := configString(cfg, key); chosen == "system" || themeByName(chosen) != nil {
+	if chosen := configString(cfg, key); knownTheme(chosen) {
 		return chosen
 	}
 	return name

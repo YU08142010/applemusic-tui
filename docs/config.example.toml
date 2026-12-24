@@ -2,8 +2,9 @@
 
 [theme]
 # apple (default) | catppuccin | gruvbox | nord | mono | tokyonight
-# rose-pine | everforest | kanagawa | dracula | system | auto
+# rose-pine | everforest | kanagawa | dracula | system | random | auto
 # "system" takes the Omarchy theme, else the terminal's colors, at start.
+# "random" picks one of apple to dracula at each start.
 # "auto" takes the accent from the current track's artwork.
 # name = "apple"
 
@@ -53,6 +54,8 @@ time = "total"          # after the progress bar: "total" or "remaining"
 # plain one, which a panel too small for the others shows as well.
 clock_style = "dots"
 show_hints = true       # the key hints at the bottom right
+short_hints = false     # true shows only "? keys" in place of the hints
+audio_quality = false   # true shows what is loaded, as "256kbps AAC"
 # "large" is four rows with the cover; "compact" two. Terminals smaller than
 # 80x28 get the compact one either way.
 player_bar = "large"

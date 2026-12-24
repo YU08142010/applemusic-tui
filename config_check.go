@@ -74,6 +74,7 @@ var configKeys = map[string]configSetting{
 	"ui.scroll_titles":         {kindBool, "true"}, "ui.confirm_quit": {kindBool, "true"},
 	"ui.notify":     {kindBool, "true"},
 	"ui.show_queue": {kindBool, "true"}, "ui.show_lyrics": {kindBool, "true"},
+	"ui.short_hints": {kindBool, "false"}, "ui.audio_quality": {kindBool, "false"},
 	"ui.show_hints": {kindBool, "true"}, "ui.nerd_icons": {kindBool, "true"}, "ui.mouse": {kindBool, "true"},
 	"ui.queue_width": {kindRange, "42"}, "ui.volume_step": {kindRange, "5"},
 	"ui.player_bar": {kindChoice, "large"},
@@ -285,7 +286,7 @@ func configProblem(key, value string) string {
 	}
 	switch setting.kind {
 	case kindTheme:
-		if value != "" && value != "system" && themeByName(value) == nil {
+		if value != "" && !knownTheme(value) {
 			return "unknown theme, using " + themes[0].name
 		}
 	case kindClock:

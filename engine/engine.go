@@ -53,6 +53,7 @@ type State struct {
 	Err      string // last swallowed action rejection, read-and-clear
 	VocalErr string // the voice cut's model failed or fell behind, "" when fine
 	Station  bool   // the queue is a station's, which is Apple's to fill
+	Quality  string // of the asset loaded, as "256kbps AAC"; "" when not told
 }
 
 type windowController interface {
@@ -603,6 +604,7 @@ func (e *Engine) State() (State, error) {
 		Vocal        *float64  `json:"vocal"`
 		VocalErr     string    `json:"vocalErr"`
 		Tail         *jsTail   `json:"tail"`
+		Flavor       string    `json:"flavor"`
 		Pos          float64   `json:"pos"`
 		Dur          float64   `json:"dur"`
 		Volume       int       `json:"volume"`
@@ -639,6 +641,7 @@ func (e *Engine) State() (State, error) {
 		Dur:          time.Duration(raw.Dur * float64(time.Second)),
 		Volume:       raw.Volume, Shuffle: raw.Shuffle, Live: raw.Live, Repeat: raw.Repeat,
 		Station: raw.Station,
+		Quality: qualityLabel(raw.Flavor),
 		Fine:    raw.Fine, At: at,
 		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err, VocalErr: raw.VocalErr,
 	}

@@ -30,7 +30,7 @@ type panelKind struct {
 var panelKinds = map[string]panelKind{
 	"cover":     {"COVER", 12, 6, false},
 	"info":      {"INFO", 22, 7, false},
-	"artist":    {"ARTIST", 22, 7, false},
+	"artist":    {"ARTIST", 22, 7, true},
 	"album":     {"ALBUM", 22, 6, true},
 	"equalizer": {"EQUALIZER", 33, 8, true},
 	"clock":     {"CLOCK", 14, 5, false},
@@ -433,7 +433,7 @@ func (m model) movePanel(name string, step int) (tea.Model, tea.Cmd) {
 	switch name {
 	case "equalizer":
 		return m.setBand(m.eqSel, m.eqGains[m.eqSel]-step)
-	case "credits", "editorial":
+	case "artist", "credits", "editorial":
 		return m.scrollText(name, step), nil
 	case "shuffle_pick":
 		another(m.panelData().slot(name))
@@ -617,7 +617,21 @@ func says(w, rows int, text string) string {
 
 // wrapped is text in lines no wider than w, at most rows of them.
 func wrapped(text string, w, rows int) []string {
-	lines := strings.Split(ansi.Wrap(strings.TrimSpace(text), max(1, w), ""), "\n")
+	w = max(1, w)
+	var lines []string
+	for _, para := range strings.Split(strings.TrimSpace(text), "\n") {
+		if strings.TrimSpace(para) == "" {
+			lines = append(lines, "")
+			continue
+		}
+		// Wrap leaves a word wider than the room whole, with empty lines
+		// before it: such a word is cut where the room ends.
+		for _, l := range strings.Split(ansi.Hardwrap(ansi.Wrap(para, w, ""), w, false), "\n") {
+			if strings.TrimSpace(l) != "" {
+				lines = append(lines, l)
+			}
+		}
+	}
 	if len(lines) > rows && rows > 0 {
 		lines = lines[:rows]
 		lines[rows-1] = ansi.Truncate(lines[rows-1]+"…", w, "…")
@@ -672,25 +686,11 @@ func (m model) panelBody(name string, w, h int) string {
 		return m.coverBody(w, rows)
 	case "info":
 		return m.infoBody(store.slot(name), w, rows)
-	case "artist":
-		s := store.slot(name)
-		if text := m.waiting(s, name); text != "" {
-			return says(w, rows, text)
-		}
-		lines := []string{colored(fgBright, true, " "+s.artist.Name), ""}
-		bio := s.artist.Bio
-		if bio == "" {
-			bio = "no biography"
-		}
-		for _, l := range wrapped(bio, w-2, rows-2) {
-			lines = append(lines, " "+colored(fgDim, false, l))
-		}
-		return fitLines(lines, w, rows)
 	case "most_played":
 		return m.mostPlayedBody(store.slot(name), w, rows)
 	case "album", "favorites", "discography", "recently_added", "rediscover":
 		return m.listPanelBody(name, store.slot(name), w, rows)
-	case "credits", "editorial":
+	case "artist", "credits", "editorial":
 		return m.textBody(name, store.slot(name), w, rows)
 	case "shuffle_pick":
 		return m.pickBody(store.slot(name), w, rows)
@@ -783,11 +783,13 @@ func (m model) infoBody(s *panelSlot, w, rows int) string {
 	if now.ID == "" {
 		return says(w, rows, "nothing playing")
 	}
-	lines := []string{colored(fgBright, true, " "+now.Title) + explicit(now.Explicit)}
+	mark := explicit(now.Explicit)
+	title := m.scrolled("info.title", now.ID, now.Title, max(1, w-1-width(mark)))
+	lines := []string{colored(fgBright, true, " "+title) + mark}
 	add := func(label, value string) {
 		if value != "" {
 			lines = append(lines, " "+colored(fgFaint, false, pad(label, 9))+
-				colored(fgDim, false, ansi.Truncate(value, max(1, w-10), "…")))
+				colored(fgDim, false, m.scrolled("info."+label, now.ID, value, max(1, w-10))))
 		}
 	}
 	add("artist", now.Artist)

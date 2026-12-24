@@ -75,7 +75,7 @@ func TestSimulatedBandsCollapseWhenPaused(t *testing.T) {
 func TestProgressBarIsOneEvenBar(t *testing.T) {
 	m := model{}
 	for _, filled := range []int{0, 7, 20} {
-		if got := ansi.Strip(m.progressBar(20, filled)); got != strings.Repeat("▅", 20) {
+		if got := ansi.Strip(m.progressBar(20, float64(filled))); got != strings.Repeat("▅", 20) {
 			t.Errorf("progressBar(20, %d) = %q", filled, got)
 		}
 	}

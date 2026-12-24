@@ -148,28 +148,42 @@ func (m model) toggleMute() (model, tea.Cmd) {
 }
 
 // volumeStatus is the right of the transport's second line, the volume bars
-// apart so that they can be lit. The progress bar is sized by it.
+// apart so that they can be lit. The progress bar is sized by it. The large bar
+// has the states on a row of their own.
 func (m model) volumeStatus() (before, bars, after string) {
 	shuf, rep := "off", [3]string{"off", "one", "all"}[min(m.st.Repeat, 2)]
 	if m.st.Shuffle {
 		shuf = "on"
 	}
-	before = fmt.Sprintf("⇄ %s  ↻ %s  vol ", shuf, rep)
-	switch {
-	case m.sleepSong != "":
-		before = "sleep: end of song  " + before
-	case !m.sleepAt.IsZero():
-		left := max(0, m.sleepAt.Sub(timeNow())+time.Second-1)
-		before = "sleep " + fmtTime(left) + "  " + before
-	}
-	if m.kar.effect != "" && m.st.Now.ID != "" && m.st.Now.Kind != videoKind {
-		before = m.kar.effect + "  " + before
-	}
+	modes := fmt.Sprintf("⇄ %s  ↻ %s  ", shuf, rep)
+	before = modes
 	if m.st.Volume == 0 && (m.muteFrom > 0 || m.sysMuted) {
-		return before, "muted", " "
+		bars, after = "muted", " "
+	} else {
+		segs := min((m.st.Volume+9)/17, 6)
+		bars, after = strings.Repeat("▮", segs)+strings.Repeat("▯", 6-segs), fmt.Sprintf(" %d%% ", m.st.Volume)
 	}
-	segs := min((m.st.Volume+9)/17, 6)
-	return before, strings.Repeat("▮", segs) + strings.Repeat("▯", 6-segs), fmt.Sprintf(" %d%% ", m.st.Volume)
+	if m.barRows() <= 2 {
+		// the states are dropped from the last while the seek bar lacks room
+		room := m.w - 2 - width(fmtTime(m.st.Pos)+" ") - width(" "+m.endTime()) - compactLead -
+			width("vol "+bars+after) - minSeekWidth
+		all := m.barStates()
+		states := fitStates(all, room-width(modes)-2)
+		// What karaoke is doing is said even where the seek bar gets short, at
+		// the cost of ⇄ and ↻; where even that is not enough, it goes too.
+		if states == "" && len(all) > 0 && all[0] == m.kar.effect && width(all[0])+2 <= room {
+			states = all[0]
+			if width(modes+states)+2 > room {
+				before = ""
+			}
+		} else if width(before) > room {
+			before = ""
+		}
+		if states != "" {
+			before += states + "  "
+		}
+	}
+	return before + "vol ", bars, after
 }
 
 func (m model) endTime() string {

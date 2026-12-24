@@ -62,8 +62,8 @@ player through MusicKit:
 - **Live search** — results appear while you type.
 - **Resume** — the last queue, song and position come back, stopped, at the
   next start (`[playback] resume = false` to start empty).
-- **Long names** — scroll in the transport bar and on the selected and playing
-  rows.
+- **Long names** — scroll in the transport bar, on the selected and playing
+  rows and in the `info` panel; so do messages too long for the bar.
 - **Explicit marks** — explicit songs and albums carry a boxed `E` (a Nerd Font
   glyph).
 - **Queue** — says what it was made from, with what is playing, what you chose
@@ -107,7 +107,8 @@ player through MusicKit:
   color there, plus an `auto` mode that pulls the accent from the artwork and
   separate themes for day and night.
 - **Transport** — play/pause, next/prev, seek, system volume, shuffle, repeat, and a
-  progress bar.
+  progress bar. What is on (karaoke, the equalizer's preset, the sleep timer and,
+  if you want it, the audio quality) is shown together in the player bar.
 - **10-band equalizer** — real Web Audio filters on the playback chain, `:` →
   Equalizer to pop it up over the screen. `P` lists the presets and your own mix; `Auto`
   picks the preset for the genre of each song, `b`
@@ -283,8 +284,8 @@ A `[commands]` section names one action, or several, for the `:` list, as in
 
 Click a tab to switch to it, a queue row or a library song to play it, an entry
 in the library to open it and its title to go back. On an artist's page, click a
-song or an album to choose it and `‹ back` to close. Click the progress bar to
-seek, and scroll the wheel over a list to move the selection. A right click on
+song or an album to choose it and `‹ back` to close. Click `⏮`, `▶`/`⏸` and `⏭`
+before the progress bar to change songs or pause, click the bar to seek, and scroll the wheel over a list to move the selection. A right click on
 a row opens its `m` menu, a click on a timed lyric line jumps there, the wheel
 over the volume changes it, and a click closes the help and account boxes.
 Lyrics scrolled by hand go back to the playing line after a few seconds.
@@ -505,8 +506,8 @@ autoplay = true
 ## Themes
 
 Themes: `apple` (default), `catppuccin`, `gruvbox`, `nord`, `mono`,
-`tokyonight`, `rose-pine`, `everforest`, `kanagawa`, `dracula`, `system` and
-`auto`. Pick one in `~/.config/amtui/config.toml` and
+`tokyonight`, `rose-pine`, `everforest`, `kanagawa`, `dracula`, `system`,
+`random` and `auto`. Pick one in `~/.config/amtui/config.toml` and
 restart:
 
 ```toml
@@ -523,6 +524,9 @@ out uses `name`.
 day = "catppuccin"
 night = "tokyonight"
 ```
+
+`random` wears one of the built-in palettes, from `apple` to `dracula`, drawn
+when amtui starts. Choosing it again after `:` draws another.
 
 `system` takes the colors in use when amtui starts: those of the Omarchy theme,
 or, without Omarchy, the terminal's text, background and blue.
@@ -560,6 +564,8 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | `[ui] time` | `total`, `remaining` | What stands after the progress bar |
 | `[ui] clock_style` | `dots`, `ascii`, `text` | Figures of the clock panel; a small panel shows `text` |
 | `[ui] show_hints` | `true`, `false` | Key hints at the bottom right |
+| `[ui] short_hints` | `false`, `true` | Only `? keys` in place of the key hints in the player bar; messages still show |
+| `[ui] audio_quality` | `false`, `true` | What is loaded, such as `256kbps AAC`, in the player bar; nothing where the player does not say, and for music videos |
 | `[ui] player_bar` | `large`, `compact` | Four-row player bar with the cover (a real image on sixel terminals, half blocks elsewhere), or two rows with no cover (always two below 80×28) |
 | `[ui] library` | all sections, or a list | Library sections shown, in that order |
 | `[ui] start_section` | a section name | Library section chosen at start |
@@ -649,7 +655,7 @@ record that amtui keeps itself, in `~/.config/amtui/stats`. It is written only
 while a layout has one of these panels, holds only what amtui played from then
 on, stays on this computer and is deleted when you sign out.
 
-`Tab` reaches `album`, `equalizer`, `favorites`, `credits`, `editorial`,
+`Tab` reaches `album`, `artist`, `equalizer`, `favorites`, `credits`, `editorial`,
 `discography`, `recently_added`, `shuffle_pick`, `rediscover` and
 `most_played`; `↑↓`, `Enter`, `m` and the mouse
 work there. In the `equalizer` panel `←` `→` choose a band, `↑` `↓` change it,

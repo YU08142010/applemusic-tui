@@ -42,7 +42,7 @@ func init() {
 func ofRecord(name string) bool { return name == "most_played" || name == "rediscover" }
 
 // ofText is a panel of text to read through, not of rows to choose.
-func ofText(name string) bool { return name == "credits" || name == "editorial" }
+func ofText(name string) bool { return name == "artist" || name == "credits" || name == "editorial" }
 
 // ofSong is a panel about the song playing, which shows nothing of another.
 func ofSong(name string) bool {
@@ -106,13 +106,28 @@ func (m model) textLines(name string, s *panelSlot, w int) []string {
 			if len(lines) > 0 {
 				lines = append(lines, "")
 			}
-			lines = append(lines, " "+colored(fgFaint, true, cut(g.Title)))
-			for _, p := range g.People {
-				lines = append(lines, " "+colored(fgBright, false, cut(p.Name)))
-				if len(p.Roles) > 0 {
-					lines = append(lines, " "+colored(fgFaint, false, cut("  "+strings.Join(p.Roles, ", "))))
+			// wrapped, not cut: there is nowhere else to read the rest
+			add := func(indent string, fg lipgloss.Color, bold bool, t string) {
+				for _, l := range wrapped(t, room-len(indent), math.MaxInt32) {
+					lines = append(lines, " "+colored(fg, bold, indent+l))
 				}
 			}
+			add("", fgFaint, true, g.Title)
+			for _, p := range g.People {
+				add("", fgBright, false, p.Name)
+				if len(p.Roles) > 0 {
+					add("  ", fgFaint, false, strings.Join(p.Roles, ", "))
+				}
+			}
+		}
+	case "artist":
+		lines = append(lines, " "+colored(fgBright, true, cut(s.artist.Name)), "")
+		bio := s.artist.Bio
+		if bio == "" {
+			bio = "no biography"
+		}
+		for _, l := range wrapped(bio, room, math.MaxInt32) {
+			lines = append(lines, " "+colored(fgDim, false, l))
 		}
 	case "editorial":
 		if s.note.Text == "" {

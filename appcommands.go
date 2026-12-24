@@ -161,6 +161,11 @@ func (m model) reloadSettings() (model, tea.Cmd) {
 		m.vizMode = startVizMode(m.cfg)
 	}
 
+	if !slices.ContainsFunc([]string{"theme.name", "theme.day", "theme.night"}, func(key string) bool {
+		return configString(m.cfg, key) == randomTheme
+	}) {
+		randomPick = "" // asked for again, it is drawn again
+	}
 	t := themeAt(m.cfg, timeNow())
 	m.themeFor, m.themeName = themeNameAt(m.cfg, timeNow()), t.name
 	applyTheme(t)

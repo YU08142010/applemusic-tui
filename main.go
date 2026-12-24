@@ -17,6 +17,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	colorful "github.com/lucasb-eyer/go-colorful"
 
 	"github.com/YU08142010/applemusic-tui/engine"
 	"github.com/YU08142010/applemusic-tui/lastfm"
@@ -129,6 +130,7 @@ type model struct {
 	tile                     *tileSpec // nil for the standard layout
 	largeBar                 bool      // the four-row transport, where it fits
 	noHints, noMouse         bool
+	shortHints, showQuality  bool          // see playerbar.go
 	videos                   bool          // [ui] video
 	clockAt                  time.Time     // when the position was last moved on
 	drift                    time.Duration // how far the player is ahead, still to be made up
@@ -637,7 +639,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.t-m.initStart > 30 && m.note != audioInitializingWarning {
 			m.note, m.noteAt = audioInitializingWarning, m.t
 		}
-		if m.note != "" && m.t-m.noteAt > 6 &&
+		if m.note != "" && m.t-m.noteAt > m.noteLife() &&
 			!(m.audioInitializing() && m.note == audioInitializingWarning) {
 			m.note = ""
 		}
@@ -1951,7 +1953,10 @@ func (m model) barHints() string {
 	if m.pageHasKeys() && m.focus == focusQueue {
 		hints = m.rightHints()
 	}
-	if m.eqOpen {
+	if m.shortHints {
+		hints = shortHints
+	}
+	if m.eqOpen { // the popup's own keys
 		hints = eqHints
 	}
 	if m.noHints {
@@ -1963,10 +1968,6 @@ func (m model) barHints() string {
 func (m model) transportPanel(w int) string {
 	if m.barRows() > 2 {
 		return m.largeTransport(w)
-	}
-	icon := "⏸"
-	if !m.st.Playing {
-		icon = "▶"
 	}
 	dim := func(s string) string { return colored(fgDim, false, s) }
 	faint := func(s string) string { return colored(fgFaint, false, s) }
@@ -1982,12 +1983,13 @@ func (m model) transportPanel(w int) string {
 	if m.note != "" {
 		noted = min(width(m.note)+1, w/2)
 	}
-	name, mark, by, end := m.rowName("transport", m.st.Now.ID, true,
-		title, " — "+artist, m.marks(m.st.Now.ID, m.st.Now.Explicit), w-width(" ▀▀ ")-1-noted)
-	l1 := pink(" ▀▀ ") + colored(fgBright, true, name) + mark + faint(by) + end
-	if album := m.st.Now.Album; album != "" && end == "" {
-		l1 += faint(" · " + album)
+	tail := " — " + artist
+	if album := m.st.Now.Album; album != "" {
+		tail += " · " + album
 	}
+	name, mark, by, end := m.rowName("transport", m.st.Now.ID, true,
+		title, tail, m.marks(m.st.Now.ID, m.st.Now.Explicit), w-width(" ▀▀ ")-1-noted)
+	l1 := pink(" ▀▀ ") + colored(fgBright, true, name) + mark + faint(by) + end
 	if m.audioInitializing() {
 		l1 = m.audioInitializingLine()
 	} else if m.loading != "" {
@@ -2000,7 +2002,8 @@ func (m model) transportPanel(w int) string {
 	// instead, and then to nothing, so whatever is shown is shown whole.
 	hints = fitHints(m.keys.hint(hints), w-width(l1)-1)
 	if m.note != "" {
-		hints = ansi.Truncate(m.note+" ", max(0, w-width(l1)-1), "…")
+		room := max(0, w-width(l1)-2)
+		hints = m.scrolled("note", "", m.note, room) + " "
 	}
 	r1 := faint(hints)
 	line1 := l1 + strings.Repeat(" ", max(1, w-width(l1)-width(r1))) + r1
@@ -2018,19 +2021,40 @@ func (m model) transportPanel(w int) string {
 	if m.st.Dur > 0 {
 		frac = min(float64(m.st.Pos)/float64(m.st.Dur), 1)
 	}
-	filled := int(frac * float64(barW))
-	bar := m.progressBar(barW, filled)
+	bar := m.progressBar(barW, frac*float64(barW))
 	l2 := colored(accent, false, " ▄▄ ") +
-		pink(icon+" ") + dim(times) + bar + dim(timee)
+		pink(m.barControls()) + dim(times) + bar + dim(timee)
 	line2 := l2 + strings.Repeat(" ", max(1, w-width(l2)-width(r2))) + r2
 	return pad(line1, w) + "\n" + pad(line2, w)
 }
 
 // progressBar draws one even bar, the played part of it in the accent color.
-func (m model) progressBar(barW, filled int) string {
+// played is in cells; the cell it ends in takes on the color by eighths.
+func (m model) progressBar(barW int, played float64) string {
 	const block = "▅"
-	return colored(pulse(accentHi, m.pulseAmount()), false, strings.Repeat(block, filled)) +
-		colored(borderDim, false, strings.Repeat(block, max(0, barW-filled)))
+	done := pulse(accentHi, m.pulseAmount())
+	filled := min(max(int(played), 0), barW)
+	bar := colored(done, false, strings.Repeat(block, filled))
+	rest := barW - filled
+	if eighths := int((played - float64(filled)) * 8); eighths > 0 && rest > 0 {
+		bar += colored(blend(borderDim, done, float64(eighths)/8), false, block)
+		rest--
+	}
+	return bar + colored(borderDim, false, strings.Repeat(block, max(0, rest)))
+}
+
+// blend is the color t of the way from a to b; colors that are not hex turn
+// halfway.
+func blend(a, b lipgloss.Color, t float64) lipgloss.Color {
+	from, err1 := colorful.Hex(string(a))
+	to, err2 := colorful.Hex(string(b))
+	if err1 != nil || err2 != nil {
+		if t < 0.5 {
+			return a
+		}
+		return b
+	}
+	return lipgloss.Color(from.BlendRgb(to, t).Hex())
 }
 
 func (m model) bootView() string {

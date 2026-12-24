@@ -69,6 +69,8 @@ func (m model) applyUI() model {
 	on := func(key string) bool { return configBool(m.cfg, key, true) }
 	m.noHints, m.noMouse = !on("ui.show_hints"), !on("ui.mouse")
 	m.videos = videosWanted(m.cfg)
+	m.shortHints = configBool(m.cfg, "ui.short_hints", false)
+	m.showQuality = configBool(m.cfg, "ui.audio_quality", false)
 	m.keys = newKeymap(m.cfg)
 	m.tile, _, _ = layoutSpec(m.cfg)
 	m = m.applyPanels()

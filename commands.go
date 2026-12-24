@@ -202,12 +202,7 @@ func knownCommand(cfg map[string]string, name string) bool {
 	case "clock":
 		return among(clockDots, clockASCII, clockText)
 	case "theme":
-		for _, t := range themes {
-			if among(t.name) {
-				return true
-			}
-		}
-		return rest == "system"
+		return among(themeNames()...)
 	}
 	return false
 }

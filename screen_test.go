@@ -42,13 +42,67 @@ func TestTheStarKeepsItsSpace(t *testing.T) {
 	}
 }
 
-func TestInfoCutsALongValueWithAnEllipsis(t *testing.T) {
+func TestInfoScrollsOnlyTheRowsThatDoNotFit(t *testing.T) {
 	m, _ := panelModel(t, 200, 40, "queue", "info")
 	s := &panelSlot{loaded: true}
-	s.info.Composer = strings.Repeat("Composer Name, ", 8)
-	for _, l := range strings.Split(ansi.Strip(m.infoBody(s, 30, 10)), "\n") {
-		if strings.Contains(l, "composer") && !strings.HasSuffix(strings.TrimRight(l, " "), "…") {
-			t.Errorf("%q", l)
+	s.info.Composer = "First Composer, 作曲者の名前, Κάποιος Συνθέτης, Last Composer"
+	s.info.Genre = "Pop"
+	row := func(label string) string {
+		m.marq.next()
+		for _, l := range strings.Split(ansi.Strip(m.infoBody(s, 30, 10)), "\n") {
+			if strings.HasPrefix(l, " "+label) {
+				if width(l) > 30 {
+					t.Errorf("too wide: %q", l)
+				}
+				return l
+			}
 		}
+		t.Fatalf("no %s row", label)
+		return ""
+	}
+	first, genre := row("composer"), row("genre")
+	if !strings.Contains(first, "First Composer") || strings.Contains(first, "…") {
+		t.Errorf("start: %q", first)
+	}
+	seen := first
+	for i := 0; i < 200; i++ {
+		m.t += marqueeStep
+		seen += "\n" + row("composer")
+		if got := row("genre"); got != genre {
+			t.Fatalf("a row that fits moved: %q", got)
+		}
+	}
+	for _, want := range []string{"作曲者の名前", "Συνθέτης", "Last Composer"} {
+		if !strings.Contains(seen, want) {
+			t.Errorf("never shown: %q", want)
+		}
+	}
+
+	m.stillTitles = true
+	if got := strings.TrimRight(row("composer"), " "); !strings.HasSuffix(got, "…") {
+		t.Errorf("still titles: %q", got)
+	}
+}
+
+func TestInfoScrollsALongSongTitle(t *testing.T) {
+	m, _ := panelModel(t, 200, 40, "queue", "info")
+	m.st.Now.ID, m.st.Now.Explicit = "1", true
+	m.st.Now.Title = "A title far too long for a narrow panel, to the very end"
+	title := func() string {
+		m.marq.next()
+		return strings.Split(ansi.Strip(m.infoBody(&panelSlot{loaded: true}, 30, 10)), "\n")[0]
+	}
+	seen := title()
+	mark := ansi.Strip(explicit(true))
+	for i := 0; i < 200; i++ {
+		m.t += marqueeStep
+		got := title()
+		if width(got) > 30 || !strings.Contains(got, strings.TrimSpace(mark)) {
+			t.Fatalf("%q", got)
+		}
+		seen += got
+	}
+	if !strings.Contains(seen, "the very end") {
+		t.Error("the end of the title was never shown")
 	}
 }

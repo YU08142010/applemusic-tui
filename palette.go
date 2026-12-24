@@ -183,10 +183,16 @@ func (m model) wearTheme(name string) model {
 		with = map[string]string{}
 	}
 	with["theme.name"] = name
+	if name == randomTheme {
+		drawTheme(m.themeName) // another than the one worn
+	}
 	t := themeFromConfig(with)
 	m.themeName = t.name
 	applyTheme(t)
 	m.applyAutoTheme()
+	if name == randomTheme {
+		name = t.name // say which
+	}
 	m.note, m.noteAt = "theme: "+name, m.t
 	return m
 }
@@ -362,11 +368,7 @@ func (m model) paletteActions() []paletteAction {
 			})
 		}
 	}
-	names := []string{"system"}
-	for _, t := range themes {
-		names = append(names, t.name)
-	}
-	for _, name := range names {
+	for _, name := range themeNames() {
 		add("Theme: "+name, func(m model) (tea.Model, tea.Cmd) { return m.wearTheme(name), nil })
 	}
 	if configBool(m.cfg, "ui.screensaver", false) {

@@ -152,12 +152,14 @@ const stateJS = `(async () => {
     queuePos: swap ? items.indexOf(swap.show) : headed ? window.__amtuiJumpTarget : q ? q.position : -1,
     queue: items.map(fmt),
     station: !!window.__amtuiStation,
+    // of the asset MusicKit chose for what is loaded
+    flavor: (!leaving && mk.nowPlayingItem && !isVideo(mk.nowPlayingItem) && mk.nowPlayingItem.flavor) || '',
   };
   if (resting) {
     Object.assign(state, {
       playing: false, initializing: false, engineReady: false, hiddenStall: false,
       pos: window.__amtuiResume.pos, fine: true, dur: fmt(resting).durMs / 1000,
-      now: fmt(resting), queuePos: restingAt,
+      now: fmt(resting), queuePos: restingAt, flavor: '',
     });
   }
   return JSON.stringify(state);

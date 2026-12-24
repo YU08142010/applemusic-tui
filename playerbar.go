@@ -5,8 +5,7 @@ package main
 
 import (
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
+	"time"
 )
 
 const (
@@ -18,6 +17,72 @@ const (
 )
 
 // barRows is the height of the transport inside its border.
+// The controls stand before the times on the progress row. compactLead is what
+// else the compact bar's row takes: " ▄▄ ", the controls and two spaces.
+const (
+	controlsWidth = 9 // "⏮  ▶  ⏭  "
+	compactLead   = 4 + controlsWidth + 2
+	minSeekWidth  = 20
+)
+
+func (m model) barControls() string {
+	icon := "⏸"
+	if !m.st.Playing {
+		icon = "▶"
+	}
+	return "⏮  " + icon + "  ⏭  "
+}
+
+// controlAt is the key of the control at column x of the screen, "" for none.
+func (m model) controlAt(x int) string {
+	start := 4 // " ▄▄ "
+	if m.barRows() > 2 {
+		start = m.barLead()
+	}
+	switch d := x - 1 - start; { // the border
+	case d < 0 || d >= controlsWidth-1:
+		return ""
+	case d < 2:
+		return "p"
+	case d < 5:
+		return " "
+	default:
+		return "n"
+	}
+}
+
+// barStates are what is on, in the order shown.
+func (m model) barStates() []string {
+	var out []string
+	song := m.st.Now.ID != "" && m.st.Now.Kind != videoKind
+	if song && m.kar.effect != "" {
+		out = append(out, m.kar.effect)
+	}
+	if gains := m.eqApplied(); song && !eqIsFlat(gains) {
+		out = append(out, "EQ "+eqPresetName(gains))
+	}
+	switch {
+	case m.sleepSong != "":
+		out = append(out, "sleep: end of song")
+	case !m.sleepAt.IsZero():
+		out = append(out, "sleep "+fmtTime(max(0, m.sleepAt.Sub(timeNow())+time.Second-1)))
+	}
+	if song && m.showQuality && m.st.Quality != "" {
+		out = append(out, m.st.Quality)
+	}
+	return out
+}
+
+// fitStates joins as many of the states, from the first, as room holds.
+func fitStates(states []string, room int) string {
+	for n := len(states); n > 0; n-- {
+		if s := strings.Join(states[:n], " · "); width(s) <= room {
+			return s
+		}
+	}
+	return ""
+}
+
 func (m model) barRows() int {
 	if m.largeBar && m.w >= largeBarMinW && m.h >= largeBarMinH {
 		return barCoverRows
@@ -79,22 +144,33 @@ func (m model) largeTransport(w int) string {
 		l1 = pink(m.spinner()+" ") + dim("loading ") + colored(fgBright, true, m.loading) + dim("…")
 		l2 = ""
 	}
-	hints := fitHints(m.keys.hint(m.barHints()), room-1)
-	if m.note != "" {
-		hints = ansi.Truncate(m.note+" ", max(0, room-1), "…")
+	// the states share their row with the hints, which give way first
+	status := fitStates(m.barStates(), room-1)
+	gap := 0
+	if status != "" {
+		gap = width(status) + 3
 	}
-
-	icon := "⏸"
-	if !m.st.Playing {
-		icon = "▶"
+	hints := fitHints(m.keys.hint(m.barHints()), room-1-gap)
+	if m.note != "" {
+		hints = m.scrolled("note", "", m.note, max(0, room-2)) + " "
+		if width(hints) > room-gap {
+			status = ""
+		}
+	}
+	switch {
+	case status == "":
+	case hints == "":
+		hints = status + " "
+	default:
+		hints = status + "   " + hints
 	}
 	_, barW := m.progressGeometry(w)
 	frac := 0.0
 	if m.st.Dur > 0 {
 		frac = min(float64(m.st.Pos)/float64(m.st.Dur), 1)
 	}
-	l4 := pink(icon+" ") + dim(fmtTime(m.st.Pos)+" ") +
-		m.progressBar(barW, int(frac*float64(barW))) + dim(" "+m.endTime())
+	l4 := pink(m.barControls()) + dim(fmtTime(m.st.Pos)+" ") +
+		m.progressBar(barW, frac*float64(barW)) + dim(" "+m.endTime())
 
 	left := []string{l1, l2, "", l4}
 	right := []string{vol, modes, faint(hints), ""}

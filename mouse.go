@@ -96,13 +96,13 @@ func (m model) progressGeometry(w int) (x, width int) {
 	times := fmtTime(m.st.Pos) + " "
 	timee := " " + m.endTime()
 	if m.barRows() > 2 {
-		x = m.barLead() + 2 + lipgloss.Width(times)
+		x = m.barLead() + controlsWidth + lipgloss.Width(times)
 		return x, max(10, w-x-lipgloss.Width(timee)-1)
 	}
 	before, bars, after := m.volumeStatus()
 	right := before + bars + after
-	barW := max(10, w-lipgloss.Width(times)-lipgloss.Width(timee)-lipgloss.Width(right)-8)
-	return 6 + lipgloss.Width(times), barW
+	barW := max(10, w-lipgloss.Width(times)-lipgloss.Width(timee)-lipgloss.Width(right)-compactLead)
+	return 4 + controlsWidth + lipgloss.Width(times), barW
 }
 
 func (m model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -298,6 +298,14 @@ func (m model) click(msg tea.MouseMsg, lay layout, inQueue bool) (tea.Model, tea
 		m.loading = m.st.Queue[i].Title
 		m.loadSnap, m.loadStart, m.loadHideQueue = snap(m.st), m.t, false
 		return m, doCmd(func() error { return eng.JumpTo(i) })
+
+	case msg.Y == m.h-2 && m.controlAt(msg.X) != "":
+		m.focus = focusPlayer
+		if m.audioInitializing() {
+			m.note, m.noteAt = audioInitializingText, m.t
+			return m, nil
+		}
+		return m.playback(m.controlAt(msg.X))
 
 	case msg.Y == m.h-2 && m.st.Dur > 0:
 		// The transport's second line. Seeking is the one thing a pointer does

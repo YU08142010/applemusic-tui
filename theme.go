@@ -5,6 +5,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,6 +45,43 @@ var themes = []theme{
 	{"dracula", "#BD93F9", "#FF79C6", "#5A3F87", "#F8F8F2", "#BFC0CB", "#6272A4", "#44475A", "#343746"},
 	{"auto", "#FA233B", "#FB5C74", "#8A1E30", "#F2F2F7", "#8E8E93", "#5A5A5E", "#3A3A3C", "#2C2C2E"},
 }
+
+// "random" wears one of the presets, drawn once and kept for the run. "auto" is
+// not among them: it takes its colors from the music.
+const randomTheme = "random"
+
+var (
+	randomPick  string // the preset drawn, "" before
+	randomIndex = rand.IntN
+)
+
+// randomThemes is what can be drawn, leaving out not.
+func randomThemes(not string) []string {
+	var names []string
+	for _, t := range themes {
+		if t.name != "auto" && t.name != not {
+			names = append(names, t.name)
+		}
+	}
+	return names
+}
+
+func drawTheme(not string) string {
+	pool := randomThemes(not)
+	randomPick = pool[randomIndex(len(pool))]
+	return randomPick
+}
+
+// themeNames are what can be chosen as a theme.
+func themeNames() []string {
+	names := []string{"system", randomTheme}
+	for _, t := range themes {
+		names = append(names, t.name)
+	}
+	return names
+}
+
+func knownTheme(name string) bool { return slices.Contains(themeNames(), name) }
 
 func applyTheme(t theme) {
 	accent, accentHi, accentLo = t.accent, t.accentHi, t.accentLo
@@ -361,7 +399,14 @@ func (m *model) applyAutoTheme() {
 // applies any per-color overrides on top.
 func themeFromConfig(cfg map[string]string) theme {
 	t := themes[0]
-	if found := themeByName(cfg["theme.name"]); found != nil {
+	name := cfg["theme.name"]
+	if name == randomTheme {
+		if randomPick == "" {
+			drawTheme("")
+		}
+		name = randomPick
+	}
+	if found := themeByName(name); found != nil {
 		t = *found
 	}
 	if cfg["theme.name"] == "system" {

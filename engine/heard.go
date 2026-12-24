@@ -26,7 +26,7 @@ func (e *Engine) stillHeard(st State, tail *jsTail) State {
 		return st
 	}
 	st.Now, st.QueuePos, st.Queue = was.Now, was.QueuePos, was.Queue
-	st.Dur, st.Live, st.Station = was.Dur, was.Live, was.Station
+	st.Dur, st.Live, st.Station, st.Quality = was.Dur, was.Live, was.Station, was.Quality
 	st.Pos = max(0, was.Dur-time.Duration(tail.Left*float64(time.Second)))
 	st.Playing, st.Initializing, st.Fine = !tail.Held, false, true
 	return st
