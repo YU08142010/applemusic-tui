@@ -71,6 +71,7 @@ func (m model) applyUI() model {
 	m.videos = videosWanted(m.cfg)
 	m.shortHints = configBool(m.cfg, "ui.short_hints", false)
 	m.showQuality = configBool(m.cfg, "ui.audio_quality", false)
+	m.wholeCells = !on("ui.smooth_progress")
 	m.keys = newKeymap(m.cfg)
 	m.tile, _, _ = layoutSpec(m.cfg)
 	m = m.applyPanels()

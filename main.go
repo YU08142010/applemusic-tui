@@ -131,6 +131,7 @@ type model struct {
 	largeBar                 bool      // the four-row transport, where it fits
 	noHints, noMouse         bool
 	shortHints, showQuality  bool          // see playerbar.go
+	wholeCells               bool          // ui.smooth_progress is off
 	videos                   bool          // [ui] video
 	clockAt                  time.Time     // when the position was last moved on
 	drift                    time.Duration // how far the player is ahead, still to be made up
@@ -2036,7 +2037,7 @@ func (m model) progressBar(barW int, played float64) string {
 	filled := min(max(int(played), 0), barW)
 	bar := colored(done, false, strings.Repeat(block, filled))
 	rest := barW - filled
-	if eighths := int((played - float64(filled)) * 8); eighths > 0 && rest > 0 {
+	if eighths := int((played - float64(filled)) * 8); eighths > 0 && rest > 0 && !m.wholeCells {
 		bar += colored(blend(borderDim, done, float64(eighths)/8), false, block)
 		rest--
 	}

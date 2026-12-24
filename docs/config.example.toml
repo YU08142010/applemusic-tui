@@ -56,6 +56,7 @@ clock_style = "dots"
 show_hints = true       # the key hints at the bottom right
 short_hints = false     # true shows only "? keys" in place of the hints
 audio_quality = false   # true shows what is loaded, as "256kbps AAC"
+smooth_progress = true  # false moves the progress bar a whole cell at a time
 # "large" is four rows with the cover; "compact" two. Terminals smaller than
 # 80x28 get the compact one either way.
 player_bar = "large"

@@ -566,6 +566,7 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | `[ui] show_hints` | `true`, `false` | Key hints at the bottom right |
 | `[ui] short_hints` | `false`, `true` | Only `? keys` in place of the key hints in the player bar; messages still show |
 | `[ui] audio_quality` | `false`, `true` | What is loaded, such as `256kbps AAC`, in the player bar; nothing where the player does not say, and for music videos |
+| `[ui] smooth_progress` | `true`, `false` | The cell at the playhead fades in; `false` moves the progress bar a whole cell at a time |
 | `[ui] player_bar` | `large`, `compact` | Four-row player bar with the cover (a real image on sixel terminals, half blocks elsewhere), or two rows with no cover (always two below 80×28) |
 | `[ui] library` | all sections, or a list | Library sections shown, in that order |
 | `[ui] start_section` | a section name | Library section chosen at start |
