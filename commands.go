@@ -50,6 +50,11 @@ func timeValue(s string, unit time.Duration) (time.Duration, bool) {
 // that makes no sense gives an entry that only says what is taken.
 func valueCommand(text string) (a paletteAction, valid, ok bool) {
 	words := strings.Fields(strings.ToLower(text))
+	if len(words) == 2 && words[0] == "karaoke" {
+		if a, ok := karaokeSwitch(words[1]); ok {
+			return a, true, true
+		}
+	}
 	if len(words) < 2 || !strings.ContainsAny(words[1][:1], "0123456789+-.:") {
 		return a, false, false
 	}
@@ -109,6 +114,14 @@ func valueCommand(text string) (a paletteAction, valid, ok bool) {
 			}
 			return m.seek(to)
 		}}, true, true
+	case "karaoke":
+		n, err := strconv.Atoi(strings.TrimSuffix(arg, "%"))
+		if err != nil || sign != "" || n < 1 || n > 100 {
+			return wrong("on, off, toggle or 1 to 100")
+		}
+		return paletteAction{name: fmt.Sprintf("Karaoke: voice cut %d%%", n), run: func(m model) (tea.Model, tea.Cmd) {
+			return m.setVocalCut(n)
+		}}, true, true
 	case "sleep":
 		after, good := timeValue(arg, time.Minute)
 		if !good || sign != "" || after <= 0 || after > longestSleep {
@@ -138,7 +151,7 @@ var commandNames = []string{
 	"sleep timer…", "layouts…", "next layout", "next visualizer",
 	"equalizer", "equalizer: presets…", "equalizer: on / off", "equalizer: flat",
 	"output device", "lyrics timing: earlier", "lyrics timing: later", "lyrics timing: reset",
-	"translation on / off", "video size", "screensaver: start now", "account", "sign out…",
+	"translation on / off", "karaoke", "video size", "screensaver: start now", "account", "sign out…",
 	"reload player", "help", "quit",
 	"settings", "reload settings", "check settings", "restart amtui", "about amtui",
 	"shuffle library", "save queue as playlist", "clear search history",

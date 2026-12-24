@@ -222,6 +222,7 @@ type model struct {
 	palette    *palette      // the command palette ":" opens, nil while closed
 	outputs    *outputPicker // the list of outputs "O" opens, nil while closed
 	lyOffset   time.Duration // see offset.go
+	kar        karaoke       // see karaoke.go
 	eqSel      int
 
 	// the a overlay: who is signed in, and the way back out
@@ -401,6 +402,7 @@ func (m model) reconnect(status string) (tea.Model, tea.Cmd) {
 	m.st = engine.State{}
 	m.confirm, m.source = nil, "" // the queue goes with the browser
 	m.menu, m.doomed = nil, nil
+	m.kar.forgetPlayer()
 	m.bioOpen, m.form = false, nil
 	m.forgetAccount()
 	m.phase, m.status = phaseBoot, status
@@ -778,7 +780,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		if msg.err == nil {
 			wasInitializing := m.st.Initializing
-			newSt := msg.st
+			newSt := m.kar.shown(msg.st, m.st)
 			if m.emptied != nil {
 				if m.t-m.emptiedAt < emptiedFor && slices.Equal(queueIDs(newSt.Queue), m.emptied) {
 					newSt = nothingLoaded(newSt)
@@ -874,13 +876,16 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if id := m.st.Now.ID; id != "" && id != m.lyFor {
 				m.lyFor, m.lyBusy, m.ly = id, !m.st.Live, lyrics.Lyrics{}
-				m.lyBrowse = false
+				m.lyBrowse, m.lyCursor = false, 0
 				var src lyricsSource
 				if m.eng != nil { // a nil *Engine must stay a nil interface
 					src = m.eng
 				}
 				// a stream's name is not a song's: a lookup only finds another's words
-				if !m.st.Live {
+				if s := m.kar.standFor(id); s != nil && len(s.ly.Lines) > 0 {
+					m.ly, m.lyBusy = s.ly, false
+					cmd = m.askTranslation()
+				} else if !m.st.Live {
 					cmd = fetchLyricsCmd(src, id, m.st.Now.Artist, m.st.Now.Title, m.st.Now.Duration)
 				}
 			}
@@ -893,6 +898,9 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 					cmd = tea.Batch(cmd, fetchArtworkCmd(id, tmpl))
 				}
 			}
+			var sing tea.Cmd
+			m, sing = m.karaokeStep()
+			cmd = tea.Batch(cmd, sing)
 			if m.st.Now.ID != m.autoFor {
 				var ask tea.Cmd
 				m, ask = m.askGenre()
@@ -920,6 +928,9 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lyricsMsg:
 		if msg.id == m.lyFor {
 			m.ly, m.lyBusy = msg.ly, false
+			if s := m.kar.standFor(msg.id); s != nil {
+				s.ly = msg.ly
+			}
 			return m, m.askTranslation()
 		}
 	case translationMsg:
@@ -930,6 +941,14 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.artCache.put(msg.id, msg.img)
 			m.applyAutoTheme()
 		}
+	case karFoundMsg:
+		return m.karFound(msg)
+	case karSwappedMsg:
+		return m.karSwapDone(msg)
+	case karCutMsg:
+		return m.karCutDone(msg)
+	case karFilesMsg:
+		return m.karFiles(msg)
 	case scrobbleMsg:
 		m.note, m.noteAt = string(msg), m.t
 	case wroteMsg:
@@ -1357,6 +1376,8 @@ func (m model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.moveQueued(1)
 	case "T":
 		m.lyTransOff = !m.lyTransOff
+	case "K":
+		return m.toggleKaraoke()
 	case ":":
 		if !m.tooSmall() {
 			m.palette = &palette{}
@@ -1824,13 +1845,9 @@ func (m model) lyricsText(w, rows int) string {
 	case len(m.ly.Lines) == 0:
 		return middleRow(faint.Render(" no lyrics for this track"), w, rows)
 	}
-	cur := m.lyCurrent()
-	at, browsing := cur, m.lyBrowsing()
-	if browsing {
-		at = m.lyCursor
-	}
+	cur, browsing := m.lyCurrent(), m.lyBrowsing()
 	flat := m.lyRows(w)
-	start := m.lyStart(flat, at, rows)
+	start := m.lyStart(flat, m.lyShownAt(), rows)
 	var b strings.Builder
 	for r := 0; r < rows; r++ {
 		n := start + r
@@ -1858,14 +1875,14 @@ func (m model) lyricsText(w, rows int) string {
 		if i > cur {
 			fg = fgDim // upcoming, slightly brighter
 		}
-		if m.ly.Synced && i == cur {
+		if m.lyTimed() && i == cur {
 			fg, bold = accentHi, true
 			if text == "" {
 				text = "♪"
 			}
 		}
 		line := pad(colored(fg, bold, " "+text), w)
-		if i == cur && m.ly.Synced && m.ly.HasWords(i) {
+		if i == cur && m.lyTimed() && m.ly.HasWords(i) {
 			line = pad(m.sungLine(i, from, to), w)
 		}
 		if browsing && i == m.lyCursor {

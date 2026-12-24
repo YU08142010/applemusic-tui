@@ -44,6 +44,7 @@ var englishSynonyms = map[string][]string{
 	"visualizer":           {"spectrum", "animation"},
 	"equalizer":            {"eq", "bass", "treble", "sound"},
 	"theme":                {"color", "colour", "skin", "appearance"},
+	"karaoke":              {"instrumental", "vocals", "sing"},
 	"lyrics timing":        {"offset", "sync", "delay"},
 	"translation":          {"translate", "subtitles"},
 	"video size":           {"fullscreen", "picture"},

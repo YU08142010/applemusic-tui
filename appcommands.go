@@ -185,7 +185,8 @@ func (m model) reloadSettings() (model, tea.Cmd) {
 	}
 	m = m.say(note)
 	m, listen := m.listenForLayout()
-	cmds := []tea.Cmd{listen}
+	m, sing := m.karaokeStep()
+	cmds := []tea.Cmd{listen, sing}
 	switch {
 	case noMouse && !m.noMouse:
 		cmds = append(cmds, tea.EnableMouseCellMotion)

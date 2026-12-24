@@ -19,9 +19,19 @@ func (m model) lyricsShown() bool {
 
 func (m model) lyBrowsing() bool { return m.lyBrowse && m.t-m.lyAt < lyIdle }
 
+// lyStill is whether the lyrics stay put: a video's are timed for the song it
+// was made from, and drift.
+func (m model) lyStill() bool { return m.st.Now.Kind == videoKind }
+
+// lyTimed is whether the lines follow what plays.
+func (m model) lyTimed() bool { return m.ly.Synced && !m.lyStill() }
+
 // lyCurrent is the line being sung: by its time, or by how far into the song
-// untimed words are. -1 before the first.
+// untimed words are. -1 before the first, and in a video.
 func (m model) lyCurrent() int {
+	if m.lyStill() {
+		return -1
+	}
 	if m.ly.Synced {
 		return m.ly.Current(m.lyPos())
 	}
@@ -31,13 +41,17 @@ func (m model) lyCurrent() int {
 	return -1
 }
 
-// lyLine is the line the cursor is on.
-func (m model) lyLine() int {
-	if m.lyBrowsing() {
+// lyShownAt is the line the lyrics are shown around: the one being sung, or
+// where they were scrolled to.
+func (m model) lyShownAt() int {
+	if m.lyStill() || m.lyBrowsing() {
 		return m.lyCursor
 	}
-	return max(0, min(m.lyCurrent(), len(m.ly.Lines)-1))
+	return m.lyCurrent()
 }
+
+// lyLine is the line the cursor is on.
+func (m model) lyLine() int { return max(0, min(m.lyShownAt(), len(m.ly.Lines)-1)) }
 
 // lyStart is the first row shown when the line at is to be in the middle.
 func (m model) lyStart(flat []int, at, rows int) int {
@@ -55,7 +69,7 @@ func (m model) browseLyrics(step int) model {
 }
 
 func (m model) seekLyric(i int) (tea.Model, tea.Cmd) {
-	if !m.ly.Synced || i < 0 || i >= len(m.ly.Lines) || m.audioInitializing() {
+	if !m.lyTimed() || i < 0 || i >= len(m.ly.Lines) || m.audioInitializing() {
 		return m, nil
 	}
 	m.lyBrowse = false
@@ -81,10 +95,7 @@ func (m model) lyricsMouse(msg tea.MouseMsg, lay layout) (tea.Model, tea.Cmd, bo
 		if msg.X <= at.x || msg.X > at.x+lay.vw {
 			return m, nil, true
 		}
-		line := m.lyCurrent()
-		if m.lyBrowsing() {
-			line = m.lyCursor
-		}
+		line := m.lyShownAt()
 		m.focus = focusLyrics
 		flat, i := m.lyRows(lay.vw), -1
 		if at := m.lyStart(flat, line, rows) + row; at < len(flat) {

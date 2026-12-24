@@ -58,6 +58,7 @@ var keyActions = []keyAction{
 	{name: "lyrics_earlier", key: "]", unbound: true},
 	{name: "lyrics_later", key: "[", unbound: true},
 	{name: "translation", key: "T", unbound: true},
+	{name: "karaoke", key: "K"},
 	{name: "video_size", key: "V", unbound: true},
 	{name: "commands", key: ":"},
 	{name: "output", key: "O", unbound: true},

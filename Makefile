@@ -35,7 +35,7 @@ dist: dist-clean
 	  echo "BUILD linux/$$arch"; \
 	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch \
 	    $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o "$(DIST)/$$name/amtui" . || exit 1; \
-	  cp README.md LICENSE docs/config.example.toml "$(DIST)/$$name/"; \
+	  cp README.md LICENSE THIRD_PARTY_NOTICES.md docs/config.example.toml "$(DIST)/$$name/"; \
 	  tar -czf "$(DIST)/$$name.tar.gz" -C "$(DIST)" "$$name"; \
 	  rm -rf "$(DIST)/$$name"; \
 	done

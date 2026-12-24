@@ -41,7 +41,8 @@ var (
 		keyClockStyle:     {clockDots, clockASCII, clockText},
 		keyVizStyle:       vizNames(),
 	}
-	ranges = map[string][2]int{"ui.queue_width": {25, 60}, "ui.volume_step": {1, 50}, "ui.screensaver_after": {1, 240}}
+	ranges = map[string][2]int{"ui.queue_width": {25, 60}, "ui.volume_step": {1, 50}, "ui.screensaver_after": {1, 240},
+		"playback.vocal_cut": {1, 100}}
 )
 
 // configSetting is one setting amtui reads. def is what a wrong value of a
@@ -68,6 +69,7 @@ var configKeys = map[string]configSetting{
 	"playback.autoplay":        {kindBool, "false"},
 	"playback.resume":          {kindBool, "true"},
 	"playback.seek_seconds":    {kindSeconds, "5"},
+	"playback.vocal_cut":       {kindRange, "100"},
 	"ui.start_tab":             {kindTab, "player"},
 	"ui.scroll_titles":         {kindBool, "true"}, "ui.confirm_quit": {kindBool, "true"},
 	"ui.notify":     {kindBool, "true"},

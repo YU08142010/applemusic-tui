@@ -104,6 +104,7 @@ var helpSections = []helpSection{
 		{"L", "layouts"},
 		{"Q", "equalizer"},
 		{"[ ]", "timing"},
+		{"K", "karaoke"},
 	}},
 	{"APP", []helpEntry{
 		{":", "commands"},

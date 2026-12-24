@@ -185,6 +185,8 @@ autoplay = false
 resume = true
 # How far the left and right arrows seek.
 seek_seconds = 5
+# How much of the voice karaoke takes away, 1-100.
+vocal_cut = 100
 
 [artwork]
 enabled = true
@@ -236,6 +238,7 @@ mosaic = false
 # lyrics_earlier = []
 # lyrics_later = []
 # translation = []
+# karaoke = "K"
 # video_size = []
 # commands = ":"
 # output = []

@@ -121,7 +121,7 @@ func (m model) moveQueued(step int) (model, tea.Cmd) {
 		min(i, j) <= m.st.QueuePos || max(i, j) >= len(q) {
 		return m, nil
 	}
-	eng, id := m.eng, q[i].ID
+	eng, id := m.eng, m.kar.engineID(i, q[i].ID)
 	q = slices.Clone(q)
 	if q[i].Next != q[j].Next || q[i].Last != q[j].Last {
 		q[i].Next, q[i].Last = q[j].Next, q[j].Last // over the edge of a part
@@ -161,6 +161,9 @@ func (m model) volumeStatus() (before, bars, after string) {
 	case !m.sleepAt.IsZero():
 		left := max(0, m.sleepAt.Sub(timeNow())+time.Second-1)
 		before = "sleep " + fmtTime(left) + "  " + before
+	}
+	if m.kar.effect != "" && m.st.Now.ID != "" && m.st.Now.Kind != videoKind {
+		before = m.kar.effect + "  " + before
 	}
 	if m.st.Volume == 0 && (m.muteFrom > 0 || m.sysMuted) {
 		return before, "muted", " "

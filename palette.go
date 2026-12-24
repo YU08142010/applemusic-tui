@@ -263,7 +263,7 @@ func (m model) paletteActions() []paletteAction {
 	if (m.pageHasKeys() && m.page.open) || (m.lib.open && m.focus == focusQueue && !m.rightOpen()) {
 		key("Filter this list", "f")
 	}
-	if m.ly.Synced && len(m.ly.Lines) > 0 {
+	if m.lyTimed() && len(m.ly.Lines) > 0 {
 		add("Lyrics: line up", func(m model) (tea.Model, tea.Cmd) { return m.browseLyrics(-1), nil })
 		add("Lyrics: line down", func(m model) (tea.Model, tea.Cmd) { return m.browseLyrics(1), nil })
 		add("Lyrics: jump to line", func(m model) (tea.Model, tea.Cmd) { return m.seekLyric(m.lyLine()) })
@@ -346,6 +346,7 @@ func (m model) paletteActions() []paletteAction {
 	if m.translationLanguage() != "" {
 		key("Translation on / off", "T")
 	}
+	key("Karaoke", "K")
 	if m.videos {
 		key("Video size", "V")
 	}
@@ -439,6 +440,8 @@ func (m model) stateOf(name string) string {
 		return onOff(!m.lyTransOff)
 	case "Equalizer: on / off":
 		return onOff(!m.eqOff)
+	case "Karaoke":
+		return onOff(m.kar.on)
 	}
 	head, rest, _ := strings.Cut(name, ": ")
 	switch head {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
@@ -49,6 +50,7 @@ type State struct {
 	QueuePos int
 	EQ       bool   // the Web Audio EQ graph is attached to the current <audio> element
 	Err      string // last swallowed action rejection, read-and-clear
+	VocalErr string // the voice cut's model failed or fell behind, "" when fine
 	Station  bool   // the queue is a station's, which is Apple's to fill
 }
 
@@ -74,6 +76,12 @@ type Engine struct {
 
 	videoShown, videoLarge bool
 	videoRoom              videoRoom
+
+	vocal      float64 // SetVocalCut's amount
+	vocalFiles vocalFiles
+	vocalErr   string     // why the voice cannot be cut
+	vocalMu    sync.Mutex // one change of the voice cut at a time; taken before mu
+	vocalBusy  atomic.Bool
 }
 
 // freshSignIn marks the context of a browser that was just signed in.
@@ -588,6 +596,8 @@ func (e *Engine) State() (State, error) {
 		EngineReady  bool      `json:"engineReady"`
 		HiddenStall  bool      `json:"hiddenStall"`
 		EQ           bool      `json:"eq"`
+		Vocal        *float64  `json:"vocal"`
+		VocalErr     string    `json:"vocalErr"`
 		Pos          float64   `json:"pos"`
 		Dur          float64   `json:"dur"`
 		Volume       int       `json:"volume"`
@@ -609,6 +619,13 @@ func (e *Engine) State() (State, error) {
 	at := asked.Add(time.Since(asked) / 2)
 	e.updateVideoLocked(raw.Now != nil && raw.Now.Kind == "video" && !raw.Over)
 	e.updateWindowLifecycleLocked(raw.EngineReady, raw.HiddenStall)
+	// a new element or a reloaded page has not heard of the voice cut yet
+	if raw.Vocal != nil && *raw.Vocal != e.vocal && e.vocalErr == "" && e.vocalBusy.CompareAndSwap(false, true) {
+		go e.restoreVocal()
+	}
+	if e.vocalErr != "" {
+		raw.VocalErr = e.vocalErr
+	}
 	st := State{
 		Authed:       raw.Authed,
 		Playing:      raw.Playing,
@@ -618,7 +635,7 @@ func (e *Engine) State() (State, error) {
 		Volume:       raw.Volume, Shuffle: raw.Shuffle, Live: raw.Live, Repeat: raw.Repeat,
 		Station: raw.Station,
 		Fine:    raw.Fine, At: at,
-		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err,
+		QueuePos: raw.QueuePos, Queue: tracks(raw.Queue), EQ: raw.EQ, Err: raw.Err, VocalErr: raw.VocalErr,
 	}
 	if raw.Now != nil {
 		st.Now = raw.Now.track()
@@ -656,7 +673,7 @@ func (e *Engine) SetEQ(gains [10]int) error {
 	if err != nil {
 		return err
 	}
-	return e.do(fmt.Sprintf(eqJS, string(b)))
+	return e.do(fmt.Sprintf(audioGraphJS, fmt.Sprintf(eqJS, b)))
 }
 
 // kinds maps what can be played to what MusicKit calls it.

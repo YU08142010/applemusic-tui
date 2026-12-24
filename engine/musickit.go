@@ -113,6 +113,12 @@ const stateJS = `(async () => {
   const coarse = mk.currentPlaybackTime || 0;
   const exact = sounding ? sounding.currentTime - ((buffer && buffer.currentTimestampOffset) || 0) : NaN;
   const fine = Math.abs(exact - coarse) < 1.5;
+  // While a song is swapped for another version, all is shown as it was.
+  const swap = window.__amtuiSwap && window.__amtuiSwap.generation === (window.__amtuiPlayGeneration | 0)
+    ? window.__amtuiSwap : null;
+  const items = !q ? [] : swap ? q.items.filter((x) => swap.before.has(x)) : q.items;
+  const graphs = window.__amtuiEQ, player = document.querySelector('audio');
+  const cut = graphs && player ? (graphs.graphs.get(player) || {}).vocal : null;
   const state = {
     err,
     // A session can die mid-run; the UI watches this to re-run the login flow.
@@ -122,17 +128,27 @@ const stateJS = `(async () => {
     initializing,
     engineReady,
     hiddenStall,
-    eq: !!(window.__amtuiEQ && audio && window.__amtuiEQ.graphs.has(audio)),
-    pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget : fine ? exact : coarse,
+    eq: !!(window.__amtuiEQ && audio && (window.__amtuiEQ.graphs.get(audio) || {}).eq),
+    // how much voice the song's element is set to take away; null: none to set
+    vocal: (() => {
+      const a = document.querySelector('audio'), s = window.__amtuiEQ;
+      if (!a || (s && s.failed.has(a))) return null;
+      const g = s && s.graphs.get(a);
+      return g && g.vocal ? g.vocal.amount : 0;
+    })(),
+    vocalErr: cut ? cut.err : '',
+    // the voice cut lets the sound out late, so what is heard is behind
+    pos: leaving ? 0 : window.__amtuiSeekRunning ? window.__amtuiSeekTarget
+      : Math.max(0, (fine ? exact : coarse) - (cut && !resting && !isVideo(mk.nowPlayingItem) ? cut.behind : 0)),
     fine: fine && !leaving && !window.__amtuiSeekRunning,
-    dur: leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
-    volume: Math.round((mk.volume || 0) * 100),
+    dur: swap ? fmt(swap.show).durMs / 1000 : leaving ? fmt(headed).durMs / 1000 : mk.currentPlaybackDuration || 0,
+    volume: Math.round(((window.__amtuiFade != null ? window.__amtuiFade : mk.volume) || 0) * 100),
     shuffle: (mk.shuffleMode || 0) === 1 || !!window.__amtuiShuffleHeld || !!window.__amtuiShuffleOwed,
     repeat: mk.repeatMode || 0,
     live: !!(now && (now.type === 'stations' || (now.attributes || {}).isLive)),
-    now: now ? fmt(now) : null,
-    queuePos: headed ? window.__amtuiJumpTarget : q ? q.position : -1,
-    queue: q ? q.items.map(fmt) : [],
+    now: swap ? fmt(swap.show) : now ? fmt(now) : null,
+    queuePos: swap ? items.indexOf(swap.show) : headed ? window.__amtuiJumpTarget : q ? q.position : -1,
+    queue: items.map(fmt),
     station: !!window.__amtuiStation,
   };
   if (resting) {
@@ -457,52 +473,19 @@ const seekJS = `(() => {
   return true;
 })()`
 
-const volumeJS = `(() => { MusicKit.getInstance().volume = %f; return true; })()`
+// A volume set while it is faded for a swap is the one it is faded back to.
+const volumeJS = `(() => {
+  const v = %f;
+  if (window.__amtuiFade != null) window.__amtuiFade = v;
+  else MusicKit.getInstance().volume = v;
+  return true;
+})()`
 
-// eqJS builds/updates a Web Audio graph on the current <audio> element: a
-// preamp GainNode (anti-clip headroom) feeding 10 BiquadFilterNodes (low/high
-// shelf on the ends, peaking in between) into the destination. The
-// AudioContext is shared (window.__amtuiEQ) but the graph is per-element,
-// since createMediaElementSource can only be called once per element; a
-// WeakMap keys the graph by element so a track change or reload reuses it
-// instead of throwing. An element that failed once (already wired by someone
-// else, Context creation blocked, …) is remembered and never retried.
-const eqJS = `(() => {
-  try {
+// eqJS sets the gains of the <audio> element's graph (audioGraphJS), attaching
+// it if need be.
+const eqJS = `
     const gains = %s;
-    const freqs = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-    const state = window.__amtuiEQ || (window.__amtuiEQ = {
-      ctx: null, graphs: new WeakMap(), failed: new WeakSet(),
-    });
-    const audio = document.querySelector('audio');
-    if (!audio) return true; // nothing to attach to yet — next poll retries
-    if (state.failed.has(audio)) return true;
-    if (!state.ctx) {
-      state.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    const ctx = state.ctx;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    let g = state.graphs.get(audio);
-    if (!g) {
-      const source = ctx.createMediaElementSource(audio);
-      const preamp = ctx.createGain();
-      const filters = freqs.map((f, i) => {
-        const filt = ctx.createBiquadFilter();
-        filt.frequency.value = f;
-        filt.Q.value = 1.41;
-        filt.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
-        return filt;
-      });
-      source.connect(preamp);
-      let node = preamp;
-      for (const filt of filters) {
-        node.connect(filt);
-        node = filt;
-      }
-      node.connect(ctx.destination);
-      g = { preamp, filters };
-      state.graphs.set(audio, g);
-    }
+    const g = graph();
     gains.forEach((db, i) => { g.filters[i].gain.value = db; });
     // Anti-clip preamp: neighbouring bands add up, so pull everything down by
     // the highest point of what the filters do together.
@@ -514,14 +497,7 @@ const eqJS = `(() => {
       mag.forEach((m, i) => { if (!Number.isNaN(m)) total[i] *= m; });
     }
     g.preamp.gain.value = 1 / total.reduce((a, b) => Math.max(a, b), 1);
-    return true;
-  } catch (e) {
-    const audio = document.querySelector('audio');
-    if (audio && window.__amtuiEQ) window.__amtuiEQ.failed.add(audio);
-    window.__amtuiErr = 'eq: ' + ((e && e.message) || e);
-    return true;
-  }
-})()`
+    g.eq = true;`
 
 // shuffleJS turns shuffle on or off, counting one that is held back as on. Only
 // the rest of the queue is to be mixed: songs chosen to play next are put back
@@ -577,6 +553,8 @@ const repeatJS = `(() => {
 // refers to. jumpToJS goes on from a script that has set mk, q and the index i.
 const jumpHeadJS = `(() => {
   ` + trapJS + playerWaitJS + mediaJS + `
+  // a swap under way is given up first, so that the queue is as it is shown
+  if (window.__amtuiSwapCancel) window.__amtuiSwapCancel();
   const mk = MusicKit.getInstance();
   const q = mk.queue;
 `

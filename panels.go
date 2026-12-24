@@ -969,7 +969,7 @@ func (m model) bigLyricBody(w, rows int) string {
 		return says(w, rows, m.spinner()+" looking up lyrics…")
 	case len(m.ly.Lines) == 0:
 		return says(w, rows, "no lyrics for this track")
-	case !m.ly.Synced:
+	case !m.lyTimed():
 		return says(w, rows, "these lyrics have no timing")
 	}
 	text := "♪"

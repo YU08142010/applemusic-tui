@@ -233,8 +233,9 @@ captcha, a passkey or anything else amtui does not know.
 | `r` | Cycle repeat mode |
 | `?` | Show every key |
 | `v` | Cycle the visualizer |
+| `K` | [Karaoke](#karaoke) on / off |
 | `L` | Layouts: `↑` `↓` or `L` previews, a number or `Enter` keeps, `Esc` goes back |
-| `:` | Every action by name: type to filter, `Enter` runs it. Other words and near spellings work, as do `volume 40`, `seek 1:30`, `sleep 20` (minutes; also `90s`, `1h`). `volume +10` or `seek -30` count from where things are. What fits the moment is listed first, with its key and state |
+| `:` | Every action by name: type to filter, `Enter` runs it. Other words and near spellings work, as do `volume 40`, `seek 1:30`, `sleep 20` (minutes; also `90s`, `1h`), `karaoke on`, `karaoke off`, `karaoke 60` (how much voice to take away, until amtui quits). `volume +10` or `seek -30` count from where things are. What fits the moment is listed first, with its key and state |
 | `/` | Type in the search box at the top (or click it); results drop down over the player, `Esc` closes them |
 | `q` / `Ctrl+C` | Quit: `q` asks first, `Ctrl+C` quits at once |
 
@@ -364,6 +365,31 @@ panel borders pulse with the bass — `visualizer.pulse` turns that off.
 Both 3D shapes are plain ASCII over the same 32 bands the bars use, so they cost
 no extra audio work and follow the active theme's accent colors.
 
+## Karaoke
+
+`K` turns karaoke on, and it stays on for the following songs until you press it
+again. A song with an instrumental version is swapped for it at the same
+position, with a short gap; lyrics, favorites and listening history stay those
+of the song, though Apple's own recently played records the instrumental. Other
+songs have the singing voice taken out by a model that runs on this computer,
+[Open-Unmix](https://github.com/sigsep/open-unmix-pytorch), so how much of the
+voice is left differs from song to song. The player bar says which of the two is
+in effect. Music videos are left as they are.
+
+The first song that needs the model downloads it and
+[onnxruntime-web](https://onnxruntime.ai), which runs it, about 70 MB in all,
+and keeps about 51 MB in `~/.cache/amtui/vocal-cut` (under `$XDG_CACHE_HOME` if
+that is set). Meanwhile the song plays as it is. While the voice is being cut
+the sound comes about a second late, and it takes a little under half of one CPU core.
+
+`[playback] vocal_cut` (`100`, `1`–`100`) sets how much of the voice is taken
+away.
+
+After `:`, `karaoke` (or `karaoke toggle`) switches it, `karaoke on` and
+`karaoke off` set it, and `karaoke 60` sets the voice cut until amtui quits or
+the settings are reloaded. All of them work in [`[commands]`](#your-own-commands),
+and `[keys] karaoke` moves the key.
+
 ## Music videos
 
 With `[ui] video = true`, music videos show up in search results, on artist
@@ -380,6 +406,9 @@ terminal inside tmux or a similar server cannot be found, so the tile then
 opens on the workspace in use. Elsewhere it is an ordinary window that amtui
 asks to be shown or minimised, Video size makes it fullscreen, and it may appear for a
 moment when amtui starts. Closing the window quits the player's browser.
+
+Lyrics do not follow a video: their timing is made for the song, and a video
+often adds or cuts parts. They are shown as plain text to scroll through.
 
 With no display, as over SSH, amtui starts without music videos and says so.
 
@@ -516,6 +545,7 @@ markers, the bass pulse and the album art on or off. amtui creates it on first s
 | Setting | Values (default first) | Effect |
 | --- | --- | --- |
 | `[ui] start_tab` | `player`, `library` | Tab shown at start |
+| `[playback] vocal_cut` | `100`, `1`–`100` | How much of the voice [karaoke](#karaoke) takes away |
 | `[ui] screensaver` | `false`, `true` | Cover and lyrics over the whole screen when nothing is pressed |
 | `[ui] screensaver_after` | `5`, `1`–`240` | Minutes before the screensaver |
 | `[ui] lyrics_translation` | unset, or a language such as `ja` | Apple's translation under each lyric line, for the songs that have one |
@@ -657,3 +687,7 @@ done. The main session then does the final check of that work.
 This project started as a fork of
 [k1y0miiii/applemusic-tui](https://github.com/k1y0miiii/applemusic-tui) and is
 now developed separately, for Linux only.
+
+Karaoke's vocal cut uses [Open-Unmix](https://github.com/sigsep/open-unmix-pytorch)
+(`umxhq` model) and [onnxruntime](https://github.com/microsoft/onnxruntime),
+both MIT licensed: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -175,7 +175,7 @@ func (m model) removeChosen() (model, tea.Cmd) {
 	if m.lib.open || m.pageHasKeys() || m.focus != focusQueue || i <= m.st.QueuePos || i >= len(q) {
 		return m, nil
 	}
-	eng, id := m.eng, q[i].ID
+	eng, id := m.eng, m.kar.engineID(i, q[i].ID)
 	m.note, m.noteAt = "removed: "+q[i].Title, m.t
 	m.st.Queue = slices.Delete(slices.Clone(q), i, i+1)
 	m.selIdx = min(i, len(m.st.Queue)-1)
