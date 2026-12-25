@@ -184,3 +184,64 @@ func TestVocalCutTellsWhatIsStillToBeHeard(t *testing.T) {
 		}
 	}
 }
+
+// A seek made while the end of a song is still being heard is meant for that
+// song, which the player has already left: it must not move the next one.
+func TestSeekIsIgnoredWhileTheSongBeforeIsStillHeard(t *testing.T) {
+	page := testPage(t)
+	installLifecyclePlayer(t, page, "visible", 2, false, "open", 1, true, 2, false)
+	e := &Engine{ctx: page}
+	eval(t, page, `(() => {
+		const mk = MusicKit.getInstance();
+		const song = (id, s) => ({ id, type: 'songs', attributes: { name: id, durationInMillis: s * 1000 } });
+		mk.queue = { position: 0, items: [song('a', 180), song('b', 200)] };
+		window.__tail = null;
+		window.__amtuiVocal = { heard: () => window.__tail, choose: () => {} };
+		window.__on = (i, at) => {
+			mk.queue.position = i;
+			mk.nowPlayingItem = mk.queue.items[i];
+			mk.currentPlaybackDuration = mk.nowPlayingItem.attributes.durationInMillis / 1000;
+			mk.currentPlaybackTime = at;
+		};
+		__on(0, 179);
+		return true;
+	})()`, nil)
+	poll := func() State {
+		t.Helper()
+		st, err := e.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	seeks := func() bool {
+		t.Helper()
+		var asked bool
+		eval(t, page, `(() => { delete window.__amtuiSeekTarget; window.__amtuiSeekRunning = true; return true; })()`, nil)
+		if err := e.SeekTo(5 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		eval(t, page, `window.__amtuiSeekTarget !== undefined`, &asked)
+		eval(t, page, `(window.__amtuiSeekRunning = false, true)`, nil)
+		return asked
+	}
+	if poll().Trailing {
+		t.Error("trailing while the song plays")
+	}
+
+	eval(t, page, `(() => { __on(1, 0); window.__tail = { left: 0.75, held: false }; return true; })()`, nil)
+	if seeks() {
+		t.Error("the next song was moved before a poll had seen the tail")
+	}
+	if !poll().Trailing {
+		t.Error("the tail is not marked")
+	}
+
+	eval(t, page, `(window.__tail = null, true)`, nil)
+	if poll().Trailing {
+		t.Error("still trailing once heard")
+	}
+	if !seeks() {
+		t.Error("no seek once the song before had been heard")
+	}
+}

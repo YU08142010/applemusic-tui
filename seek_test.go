@@ -50,3 +50,11 @@ func TestASeekThatNeverHappensIsGivenUp(t *testing.T) {
 		t.Fatalf("pos = %v, want the player's 86s", got.st.Pos)
 	}
 }
+
+func TestSeekDoesNothingWhileTheSongBeforeIsStillHeard(t *testing.T) {
+	m := model{st: engine.State{Pos: 179 * time.Second, Dur: 180 * time.Second, Trailing: true}}
+	got, cmd := m.seek(174 * time.Second)
+	if cmd != nil || got.seeking || got.st.Pos != m.st.Pos {
+		t.Errorf("seeking %v at %v, command %v", got.seeking, got.st.Pos, cmd != nil)
+	}
+}

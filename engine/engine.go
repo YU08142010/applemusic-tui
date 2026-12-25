@@ -41,6 +41,7 @@ type State struct {
 	Volume       int // 0..100
 	Shuffle      bool
 	Live         bool // a live station: no length, no seeking
+	Trailing     bool // the song shown has ended and is still being heard: no seeking
 	// Fine is a position to the fraction of a second, not MusicKit's whole
 	// seconds; At is when it was read.
 	Fine     bool

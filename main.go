@@ -512,7 +512,9 @@ func snap(st engine.State) string {
 
 // seek shows the new position at once and asks the player to go there.
 func (m model) seek(pos time.Duration) (model, tea.Cmd) {
-	if m.st.Live {
+	// a song still being heard has been left by the player: a seek would move
+	// the one after it
+	if m.st.Live || m.st.Trailing {
 		return m, nil
 	}
 	m.seekFrom = m.st.Pos

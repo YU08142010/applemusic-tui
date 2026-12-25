@@ -29,5 +29,6 @@ func (e *Engine) stillHeard(st State, tail *jsTail) State {
 	st.Dur, st.Live, st.Station, st.Quality = was.Dur, was.Live, was.Station, was.Quality
 	st.Pos = max(0, was.Dur-time.Duration(tail.Left*float64(time.Second)))
 	st.Playing, st.Initializing, st.Fine = !tail.Held, false, true
+	st.Trailing = true
 	return st
 }

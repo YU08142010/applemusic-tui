@@ -323,6 +323,10 @@ func autoplayScript(on bool) string { return fmt.Sprintf(autoplayJS, on) }
 const seekJS = `(() => {
   ` + trapJS + playerWaitJS + mediaJS + `
   const mk = MusicKit.getInstance();
+  // While the end of the song before is still being heard, a seek is meant for
+  // that song, which the player has left. A video is shown as soon as it starts.
+  const v = window.__amtuiVocal;
+  if (v && v.heard && v.heard() && !isVideo(mk.nowPlayingItem)) return true;
   if (window.__amtuiResume) { window.__amtuiResume.pos = %[1]f; return true; }
   window.__amtuiSeekTarget = %[1]f;
   if (window.__amtuiSeekRunning) return true;
